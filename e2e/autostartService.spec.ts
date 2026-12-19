@@ -48,7 +48,7 @@ test.describe('startup OS integration @smoke', () => {
         executableWillLaunchAtLogin: enabled,
         launchItems: [
           {
-            name: 'com.plexo.app',
+            name: 'com.plexo.babak',
             path: '/apps/Plexo.AppImage',
             args: ['--custom'],
             enabled: false,
@@ -175,7 +175,7 @@ test.describe('startup OS integration @smoke', () => {
         executableWillLaunchAtLogin: true,
         launchItems: [
           {
-            name: 'com.plexo.app',
+            name: 'com.plexo.babak',
             path: '/APPS/PLEXO.APPIMAGE',
             args,
             enabled: true,

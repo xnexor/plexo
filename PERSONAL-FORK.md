@@ -1,0 +1,56 @@
+# Plexo Babak — personal fork
+
+Fork of [anmolkapil/plexo](https://github.com/anmolkapil/plexo) (MIT), based on
+commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
+[github.com/xnexor/plexo](https://github.com/xnexor/plexo).
+
+## What changed
+
+- **Many links at once.** In _New download_, paste direct links one per line
+  (words around a link are fine — the link is taken out of the line).
+  Duplicates and lines without a link are counted and dropped; each remaining
+  link is checked and queued on its own, so one dead link is reported and left
+  in the box for a retry instead of stopping the rest. Single-link, magnet,
+  torrent and NZB behaviour is unchanged; NZBs still go one at a time.
+- **No crash reporting.** The Sentry SDK, its preload/renderer bridges and the
+  build-time DSN are removed. Nothing is sent anywhere; the Privacy switch is
+  present but permanently off, and there is no first-run consent dialog.
+- **No automatic updates.** `electron-updater` and the `publish` feed are
+  removed. Upstream checked the original author's GitHub Releases at launch
+  and every four hours even with "Update automatically" off; this build never
+  checks. New versions are built and installed by hand.
+- **Separate identity.** Product name _Plexo Babak_, app id
+  `com.plexo.babak`, executable `plexo-babak`, its own user-data folder,
+  `plexo-babak://` protocol and browser-bridge ports 19388–19390, so it does
+  not touch the original Plexo's settings or Telegram session.
+- **Default folder on Windows.** With an `E:` drive present, downloads fall
+  back to `E:\twitter bot`. A folder picked in the app still wins.
+
+## Telegram
+
+Unchanged from upstream: the app only ever reads Saved Messages (the `'me'`
+peer), downloads file chunks, and stores the session sealed with the OS
+safe-storage. The session itself is still a full-account session — Telegram
+offers no Saved-Messages-only key — so sign in only with the secondary
+account (Biboy), never the main one, and enter your own `api_id`/`api_hash`
+from my.telegram.org. No credentials are baked into this build.
+
+## Build
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm run build
+```
+
+Windows installer: run the **Windows build (Plexo Babak)** workflow
+(`.github/workflows/windows-build.yml`) on GitHub, or on a Windows machine:
+
+```sh
+npm ci
+npm run build:win
+```
+
+The installer is unsigned, so Windows SmartScreen asks first
+(_More info → Run anyway_), exactly like the upstream build.

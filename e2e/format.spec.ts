@@ -5,6 +5,7 @@ import {
   formatEta,
   formatPercent,
   formatSpeed,
+  parseLinks,
   speedTicks
 } from '../src/renderer/src/utils/format'
 
@@ -41,6 +42,28 @@ test.describe('formatting @smoke', () => {
     expect(formatEta(59.01)).toBe('1m 0s')
     expect(formatEta(59.5)).toBe('1m 0s')
     expect(formatEta(61)).toBe('1m 1s')
+  })
+
+  test('pasted links are split, deduplicated and counted @smoke', () => {
+    const parsed = parseLinks(
+      [
+        'https://video.twimg.com/a.mp4?tag=29',
+        '',
+        'direct: https://pbs.twimg.com/b.jpg?name=orig',
+        'https://video.twimg.com/a.mp4?tag=29',
+        'not a link',
+        'magnet:?xt=urn:btih:abc&dn=x',
+        'C:\\Downloads\\film.torrent'
+      ].join('\n')
+    )
+    expect(parsed.links).toEqual([
+      'https://video.twimg.com/a.mp4?tag=29',
+      'https://pbs.twimg.com/b.jpg?name=orig',
+      'magnet:?xt=urn:btih:abc&dn=x',
+      'C:\\Downloads\\film.torrent'
+    ])
+    expect(parsed.duplicates).toBe(1)
+    expect(parsed.invalid).toEqual(['not a link'])
   })
 
   test('a name with TLS or SSL in it isn’t read as a certificate problem', () => {

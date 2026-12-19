@@ -20,6 +20,7 @@ import {
   loadSettings,
   loadThemeSource,
   migrateLegacyNetworkPreferences,
+  saveSettings,
   sealProxyPasswords
 } from './settings'
 import { initMainI18n, tMain } from './i18n'
@@ -33,7 +34,7 @@ import { observeExit, reportFailure, setReporting } from './reporting'
 // In dev mode the app runs as the raw `electron` binary, which otherwise shows "Electron" in
 // the Dock tooltip/menu bar — must be set before the app is ready. Packaged builds already get
 // this from electron-builder's productName, but setting it here keeps dev and packaged in sync.
-app.setName('Plexo')
+app.setName('Plexo Babak')
 
 // Each e2e test runs against its own throwaway userData folder (downloads, manifests, settings).
 if (testKnobs.userDataDir) app.setPath('userData', testKnobs.userDataDir)
@@ -70,7 +71,7 @@ function refreshTrayMenu(): void {
 function ensureTray(): Tray {
   if (tray && !tray.isDestroyed()) return tray
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 16, height: 16 }))
-  tray.setToolTip('Plexo')
+  tray.setToolTip('Plexo Babak')
   tray.on('click', () => bringForward(ensureWindow()))
   tray.on('double-click', () => bringForward(ensureWindow()))
   tray.setContextMenu(buildTrayMenu())
@@ -138,7 +139,7 @@ function createWindow(startMinimized = false): void {
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
-    title: 'Plexo',
+    title: 'Plexo Babak',
     // Matches the renderer's dark-mode background so a live window resize
     // (which briefly exposes the raw window background) doesn't flash white.
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
@@ -237,8 +238,14 @@ function createWindow(startMinimized = false): void {
 
 app.whenReady().then(async () => {
   observeExit()
-  await setReporting((await loadSettings()).v1ErrorReporting === true)
-  electronApp.setAppUserModelId('com.plexo.app')
+  // Personal build: no first-run consent dialog. Record the (only) choice once,
+  // so the settings file exists from the first launch as it did after the welcome.
+  const firstSettings = await loadSettings()
+  if (firstSettings.v1ErrorReporting === undefined) {
+    await saveSettings({ v1ErrorReporting: false }).catch(() => {})
+  }
+  await setReporting(false)
+  electronApp.setAppUserModelId('com.plexo.babak')
 
   // A failed move keeps the old file, to retry next launch — it must never stop the window opening.
   await migrateLegacyNetworkPreferences().catch((error) => {
@@ -253,7 +260,7 @@ app.whenReady().then(async () => {
 
   // The macOS About window (Plexo › About Plexo); its copyright comes from electron-builder.yml.
   app.setAboutPanelOptions({
-    credits: 'Developed by Anmol Kapil.\nmacOS code signing provided by Dhananjay Bhosale.'
+    credits: 'Personal fork of Plexo by Anmol Kapil (MIT).'
   })
 
   // Applied before the window is created so the initial background/icon already match —
@@ -281,7 +288,7 @@ app.whenReady().then(async () => {
   })
   // Unlike magnet:, plexo:// is Plexo's own, so registering it takes nothing from another app. A
   // development build has no fixed path to register.
-  if (app.isPackaged) app.setAsDefaultProtocolClient('plexo')
+  if (app.isPackaged) app.setAsDefaultProtocolClient('plexo-babak')
 
   nativeTheme.on('updated', () => {
     mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff')

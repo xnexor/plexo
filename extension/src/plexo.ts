@@ -20,7 +20,7 @@ async function ask(port: number): Promise<Reach> {
       signal: AbortSignal.timeout(1500)
     })
     const ping = (await response.json()) as Partial<BridgePing>
-    if (!response.ok || ping.app !== 'plexo') return 'closed'
+    if (!response.ok || ping.app !== 'plexo-babak') return 'closed'
     return ping.api === BRIDGE_API ? 'ok' : 'update'
   } catch {
     return 'closed'
@@ -149,7 +149,7 @@ function browserName(): string {
 
 /** Only ever on a click: the browser asks the user whether to open the app. */
 export async function wake(): Promise<boolean> {
-  const tab = await api.tabs.create({ url: 'plexo://open' })
+  const tab = await api.tabs.create({ url: 'plexo-babak://open' })
   let reached = false
   for (let tries = 0; tries < 20 && !reached; tries++) {
     await new Promise((resolve) => setTimeout(resolve, 500))

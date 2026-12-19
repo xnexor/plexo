@@ -24,7 +24,7 @@ function describe({ status, version, percent, autoUpdate }: UpdateState): string
 }
 
 function useUpdateState(): UpdateState {
-  const [update, setUpdate] = useState<UpdateState>({ status: 'idle', autoUpdate: true })
+  const [update, setUpdate] = useState<UpdateState>({ status: 'idle', autoUpdate: false })
   useEffect(() => {
     const stop = window.plexo.onUpdateState(setUpdate)
     window.plexo.updateState().then(setUpdate, () => {})
@@ -115,27 +115,17 @@ export function UpdatesPage(): React.JSX.Element {
       <h2 className="font-semibold">Updates</h2>
       <label className="flex items-center justify-between gap-3 font-medium">
         Update automatically
-        <Switch
-          checked={update.autoUpdate}
-          onCheckedChange={(on) => void window.plexo.setAutoUpdate(on)}
-        />
+        <Switch checked={false} disabled onCheckedChange={() => {}} />
       </label>
-      <p className="text-sm text-muted-foreground">{describe(update)}</p>
+      <p className="text-sm text-muted-foreground">
+        Automatic updates are removed in this personal build. It never checks the original author’s
+        releases; new versions are built and installed by hand.
+      </p>
       {update.status === 'available' && (
         <Button className="justify-self-start" onClick={() => void window.plexo.downloadUpdate()}>
           Download Plexo {update.version}
         </Button>
       )}
-      <Button
-        variant="outline"
-        className="justify-self-start"
-        disabled={
-          update.status !== 'idle' && update.status !== 'available' && update.status !== 'error'
-        }
-        onClick={() => void window.plexo.checkForUpdates()}
-      >
-        Check for updates
-      </Button>
     </div>
   )
 }

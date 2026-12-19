@@ -1,5 +1,4 @@
 import {
-  Check,
   Coffee,
   FolderTree,
   HardDrive,
@@ -9,8 +8,7 @@ import {
   Minimize2,
   Send,
   Server,
-  Star,
-  X
+  Star
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
@@ -18,16 +16,7 @@ import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog'
 import { Switch } from './ui/switch'
 
-const REPORT_CONTENTS = [
-  { sent: true, text: 'App version and system' },
-  { sent: true, text: 'What went wrong' },
-  { sent: false, text: 'Your links, files or downloads' },
-  { sent: false, text: 'Your networks or passwords' }
-]
-
 function ReportingPreference({
-  checked,
-  disabled,
   change
 }: {
   checked: boolean
@@ -40,37 +29,15 @@ function ReportingPreference({
     <section className="grid gap-2">
       <label className="flex items-center justify-between gap-3 font-medium">
         Send crash reports
-        <Switch
-          checked={!forcedOff && checked}
-          disabled={forcedOff || disabled}
-          onCheckedChange={change}
-        />
+        <Switch checked={false} disabled onCheckedChange={change} />
       </label>
       <p className="text-sm text-muted-foreground">
         {forcedOff
           ? 'Your DO_NOT_TRACK setting has turned crash reports off.'
           : availability === 'unconfigured'
-            ? 'Sentry isn’t set up in this build. Set SENTRY_DSN when packaging Plexo to send reports.'
+            ? 'Crash reporting is removed in this personal build. Nothing is sent anywhere.'
             : 'If something goes wrong, Plexo can send a short report so it can be fixed. Your links, files and networks always stay private.'}
       </p>
-      <details className="text-sm">
-        <summary className="cursor-pointer font-medium">What’s sent</summary>
-        <ul className="mt-2 grid gap-1">
-          {REPORT_CONTENTS.map(({ sent, text }) => (
-            <li key={text} className="flex items-center gap-2">
-              {sent ? (
-                <Check aria-label="Sent" className="size-4 text-muted-foreground" />
-              ) : (
-                <X aria-label="Never sent" className="size-4 text-muted-foreground" />
-              )}
-              {text}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-muted-foreground">
-          Reports go to Sentry. Plexo asks it not to keep your IP address.
-        </p>
-      </details>
     </section>
   )
 }

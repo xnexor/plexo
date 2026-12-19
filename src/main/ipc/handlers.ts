@@ -202,7 +202,7 @@ export function registerIpcHandlers(
           new Promise<boolean>((resolve) => setTimeout(resolve, DESTINATION_CHECK_MS, false))
         ]))
       event.returnValue = {
-        v1ErrorReporting: settings.v1ErrorReporting,
+        v1ErrorReporting: settings.v1ErrorReporting ?? false,
         reportingAvailability: reportingAvailability(),
         downloadSchedule: settings.downloadSchedule,
         homeDir: getHomeDir(),

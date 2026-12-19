@@ -166,7 +166,7 @@ function editedContent(
   }
   if (enable) {
     body = setKey(body, 'Type', 'Application')
-    if (getKey(body, 'Name') === null) body = setKey(body, 'Name', 'Plexo')
+    if (getKey(body, 'Name') === null) body = setKey(body, 'Name', 'Plexo Babak')
     if (getKey(body, 'Hidden') !== null) body = setKey(body, 'Hidden', 'false')
     if (getKey(body, 'X-GNOME-Autostart-enabled') !== null)
       body = setKey(body, 'X-GNOME-Autostart-enabled', 'true')

@@ -23,6 +23,7 @@ import {
   describeFileCount,
   fileExtensionBadge,
   formatBytes,
+  parseLinks,
   toDisplayPath
 } from '../utils/format'
 import { Button } from './ui/button'
@@ -128,7 +129,18 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   const setNetworkPreference = useAppStore((store) => store.setNetworkPreference)
   const usage = useNetworkUsage(true)
   const formatSpeedLimit = useFormatSpeedLimit()
-  const linkInput = useRef<HTMLInputElement>(null)
+  const linkInput = useRef<HTMLTextAreaElement>(null)
+  const parsedLinks = parseLinks(url)
+  const isBatch =
+    url.includes('\n') &&
+    parsedLinks.links.length > 0 &&
+    (parsedLinks.links.length > 1 || parsedLinks.invalid.length > 0 || parsedLinks.duplicates > 0)
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null)
+  const [batchResult, setBatchResult] = useState<{
+    added: number
+    total: number
+    failures: { link: string; message: string }[]
+  } | null>(null)
 
   const [probe, setProbe] = useState<ProbeState>({ status: 'idle' })
   // Tracks deselections rather than selections, so a newly-detected interface starts selected.
@@ -157,7 +169,8 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     void window.plexo
       .readClipboardText()
       .then((text) => {
-        const link = acceptedLink(text)
+        const { links: pasted } = parseLinks(text)
+        const link = pasted.length > 0 ? pasted.join('\n') : acceptedLink(text)
         const { draftUrl, startedUrl } = useAppStore.getState()
         if (link && link !== startedUrl && !draftUrl) setUrl(link)
       })
@@ -169,6 +182,18 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     if (!trimmed) {
       // Resetting derived probe state when its trigger (the URL) is cleared.
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setProbe({ status: 'idle' })
+      setFileNameOverride(null)
+      setSkippedFiles([])
+      return
+    }
+
+    if (isBatch || trimmed.includes('\n')) {
+      // Several links are checked when the batch starts, one by one; probing the whole
+      // pasted text as one link would only fail. A stacked link edited into a batch is spent.
+      const { links: stacked, shownId: shown } = useAppStore.getState()
+      const given = stacked.find((link) => link.id === shown)
+      if (given && given.url !== trimmed) dropLink(given.id, false)
       setProbe({ status: 'idle' })
       setFileNameOverride(null)
       setSkippedFiles([])
@@ -212,7 +237,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
       clearTimeout(timer)
       stopListening()
     }
-  }, [url, dropLink])
+  }, [url, dropLink, isBatch])
 
   const ready = probe.status === 'ready' ? probe.result : null
   const torrent = ready?.kind === 'torrent' ? ready.torrent : null
@@ -263,23 +288,33 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
         )
       : []
 
-  const canStart =
-    probe.status === 'ready' &&
-    (!torrent || chosenFiles.length > 0) &&
-    (!nzb || !!server) &&
-    selectedInterfaceIds.length > 0 &&
-    Boolean(destinationDir) &&
-    !hasInsufficientSpace &&
-    !starting
+  const canStart = isBatch
+    ? parsedLinks.links.length > 0 &&
+      selectedInterfaceIds.length > 0 &&
+      Boolean(destinationDir) &&
+      !starting
+    : probe.status === 'ready' &&
+      (!torrent || chosenFiles.length > 0) &&
+      (!nzb || !!server) &&
+      selectedInterfaceIds.length > 0 &&
+      Boolean(destinationDir) &&
+      !hasInsufficientSpace &&
+      !starting
   const startLabel = starting
-    ? 'Starting'
-    : probe.status === 'probing'
-      ? 'Checking'
-      : scheduledWait
-        ? 'Add to scheduled queue'
-        : full
-          ? 'Add to queue'
-          : 'Download'
+    ? batchProgress
+      ? `Adding ${batchProgress.done} of ${batchProgress.total}…`
+      : 'Starting'
+    : isBatch
+      ? full || scheduledWait
+        ? `Add ${parsedLinks.links.length} links to queue`
+        : `Download ${parsedLinks.links.length} links`
+      : probe.status === 'probing'
+        ? 'Checking'
+        : scheduledWait
+          ? 'Add to scheduled queue'
+          : full
+            ? 'Add to queue'
+            : 'Download'
 
   // Two networks on one subnet: the OS sends both down one route, so there's nothing to combine.
   let subnetConflict: { subnet: string; names: string[] } | null = null
@@ -350,7 +385,78 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
     }
   }
 
+  /** Several links at once: each is checked and queued on its own, so one dead link (an
+   * expired 403, say) is reported and left in the box for a retry instead of stopping the
+   * rest. NZBs stay one at a time: they need the news server choice this form makes singly. */
+  const handleBatchStart = async (): Promise<void> => {
+    if (!isBatch || !canStart) return
+    const linksToAdd = parsedLinks.links
+    setStarting(true)
+    setStartError(null)
+    setBatchResult(null)
+    setBatchProgress({ done: 0, total: linksToAdd.length })
+    const failures: { link: string; message: string }[] = []
+    let added = 0
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < linksToAdd.length) {
+        const link = linksToAdd[next]
+        next += 1
+        try {
+          const result = await window.plexo.probeUrl(link)
+          if (result.kind === 'nzb') {
+            throw new Error('Add NZB links one at a time, with the news server choice.')
+          }
+          const parallel = result.supportsRanges && result.totalBytes !== null
+          const common = {
+            url: result.finalUrl,
+            destinationDir,
+            suggestedFileName: result.suggestedFileName,
+            totalBytes: result.totalBytes ?? 0,
+            supportsRanges: parallel,
+            interfaceIds: parallel ? selectedInterfaceIds : selectedInterfaceIds.slice(0, 1),
+            etag: result.etag,
+            lastModified: result.lastModified
+          }
+          await window.plexo.startDownload(
+            result.kind === 'torrent'
+              ? { ...common, kind: 'torrent', infoHash: result.torrent.infoHash }
+              : {
+                  ...common,
+                  kind: 'http',
+                  requestedUrl: result.requestedUrl,
+                  streamsPerNetwork: streamsChoice === 'auto' ? undefined : streamsChoice
+                }
+          )
+          added += 1
+        } catch (error) {
+          failures.push({ link, message: describeError(error) })
+        } finally {
+          setBatchProgress((progress) =>
+            progress ? { ...progress, done: progress.done + 1 } : progress
+          )
+        }
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, linksToAdd.length) }, () => worker()))
+      for (const id of availableIds) {
+        const off = !selectedInterfaceIds.includes(id)
+        if (off !== Boolean(networkPreferences[id]?.off)) {
+          setNetworkPreference(id, { off: off || undefined })
+        }
+      }
+      setBatchResult({ added, total: linksToAdd.length, failures })
+      // What failed stays in the box, ready to retry; what was queued is spent.
+      setUrl(failures.map((failure) => failure.link).join('\n'))
+    } finally {
+      setStarting(false)
+      setBatchProgress(null)
+    }
+  }
+
   const handleStart = async (): Promise<void> => {
+    if (isBatch) return handleBatchStart()
     if (probe.status !== 'ready' || !canStart) return
     // Captured now: links can arrive and change what's shown while this starts.
     const linkId = shownLink?.id
@@ -460,20 +566,31 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
         <div className="flex items-center gap-2">
           <div
             className={cn(
-              'flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[9px] border bg-[var(--input-bg)] px-3',
+              'flex min-h-9 min-w-0 flex-1 items-start gap-2 rounded-[9px] border bg-[var(--input-bg)] px-3 py-2',
               probe.status === 'error' ? 'border-destructive' : 'border-input'
             )}
           >
-            <input
+            <textarea
               ref={linkInput}
               autoFocus
-              type="text"
+              rows={url.includes('\n') ? Math.min(6, Math.max(2, url.split('\n').length)) : 1}
               value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="Paste a link: https:// or magnet:"
+              onChange={(event) => {
+                setBatchResult(null)
+                setUrl(event.target.value)
+              }}
+              onKeyDown={(event) => {
+                // Enter starts a single download, as it did in the one-line field; in a
+                // batch it adds another line instead.
+                if (event.key === 'Enter' && !isBatch && !event.shiftKey) {
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
+              placeholder="Paste links, one per line: https:// or magnet:"
               spellCheck={false}
               aria-label="Link"
-              className="min-w-0 flex-1 border-none bg-transparent font-mono text-[13px] text-foreground outline-none"
+              className="min-w-0 flex-1 resize-none border-none bg-transparent font-mono text-[13px] leading-5 text-foreground outline-none"
             />
             {url && (
               <Tooltip>
@@ -508,6 +625,35 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
             <TooltipContent>Open a .torrent or .nzb file</TooltipContent>
           </Tooltip>
         </div>
+
+        {(isBatch || batchResult) && (
+          <div className="grid gap-1 rounded-lg border-[0.5px] border-border bg-card px-3 py-2 text-[12.5px]">
+            {batchResult ? (
+              <div>
+                Added {batchResult.added} of {batchResult.total} links to the queue.
+                {batchResult.failures.length > 0 &&
+                  ` ${batchResult.failures.length} failed and stayed in the box above.`}
+              </div>
+            ) : (
+              <div>
+                {parsedLinks.links.length} links ready
+                {parsedLinks.duplicates > 0 &&
+                  ` · ${parsedLinks.duplicates} duplicate${parsedLinks.duplicates === 1 ? '' : 's'} removed`}
+                {parsedLinks.invalid.length > 0 &&
+                  ` · ${parsedLinks.invalid.length} line${parsedLinks.invalid.length === 1 ? '' : 's'} without a link ignored`}
+              </div>
+            )}
+            {batchResult?.failures.map((failure) => (
+              <div key={failure.link} className="flex items-start gap-2 text-[var(--color-danger)]">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate font-mono text-[11.5px]">{failure.link}</span>
+                  {failure.message}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {shownLink?.from && (
           <div className="flex h-6 items-center gap-1.5 self-start rounded-full border-[0.5px] border-[var(--color-wifi-border)] bg-[var(--color-wifi-bg)] px-2.5 text-[12px] font-medium text-[var(--color-wifi-text)]">
@@ -770,7 +916,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
 
         {/* A torrent's speed comes from its peers, an NZB's connections are the server's, and an
             unsplittable file has one stream. */}
-        {ready && !torrent && !nzb && !isSingleStreamOnly && (
+        {(ready || isBatch) && !torrent && !nzb && !isSingleStreamOnly && (
           <div className="flex items-center gap-3">
             <div className={labelClass} id="new-download-streams">
               Streams
@@ -849,7 +995,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           <div className="flex-1" />
         )}
         <Button type="button" variant="secondary" onClick={onDone}>
-          Cancel
+          {batchResult && !starting ? 'Close' : 'Cancel'}
         </Button>
         <Button type="submit" disabled={!canStart}>
           {startLabel}

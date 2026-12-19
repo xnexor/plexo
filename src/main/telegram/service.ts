@@ -1009,7 +1009,7 @@ export class TelegramService implements TelegramServiceApi {
                 apiId: identity?.apiId ?? this.credentials!.apiId,
                 deviceModel: identity?.deviceModel ?? 'Desktop',
                 systemVersion: identity?.systemVersion ?? 'unknown',
-                appVersion: identity?.appVersion ?? 'Plexo',
+                appVersion: identity?.appVersion ?? 'Plexo Babak',
                 systemLangCode: identity?.systemLangCode ?? 'en',
                 langPack: identity?.langPack ?? '',
                 langCode: identity?.langCode ?? 'en',

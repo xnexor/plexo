@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../store/useAppStore'
-import { acceptedLink } from '../utils/format'
+import { acceptedLink, parseLinks } from '../utils/format'
 
 /** Opens New download with links handed to Plexo, for the user to look at and start. */
 export function useOpenedLinks(): void {
@@ -30,7 +30,9 @@ export function useNewDownloadShortcuts(): void {
 
     const onPaste = (event: ClipboardEvent): void => {
       if (busy(event.target)) return
-      const link = acceptedLink(event.clipboardData?.getData('text') ?? '')
+      const text = event.clipboardData?.getData('text') ?? ''
+      const { links } = parseLinks(text)
+      const link = links.length > 0 ? links.join('\n') : acceptedLink(text)
       if (link) openNewDownload(link)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -48,7 +50,11 @@ export function useNewDownloadShortcuts(): void {
         ? /\.(torrent|nzb)$/i.test(file.name)
           ? window.plexo.pathForFile(file)
           : null
-        : acceptedLink(event.dataTransfer?.getData('text') ?? '')
+        : (() => {
+            const text = event.dataTransfer?.getData('text') ?? ''
+            const { links } = parseLinks(text)
+            return links.length > 0 ? links.join('\n') : acceptedLink(text)
+          })()
       if (link) openNewDownload(link)
     }
 

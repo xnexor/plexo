@@ -19,35 +19,10 @@ async function savedLanguage(plexo: PlexoApp): Promise<string> {
   return settings.language
 }
 
-/** Exercise the real updater's translated response on every OS; only native dialog display is
- * stubbed. The macOS menu additionally checks that the language-change callback rebuilt it. */
+/** Plexo Babak has no updater, so the main process's language is checked through
+ * the saved setting and the renderer's own translated settings dialog instead. */
 async function expectMainLanguage(plexo: PlexoApp, language: 'en' | 'zh-CN'): Promise<void> {
-  if (process.platform === 'darwin') {
-    const labels = await plexo.evaluateMain(
-      ({ Menu }) => Menu.getApplicationMenu()?.items[0].submenu?.items.map((item) => item.label),
-      null
-    )
-    expect(labels).toContain(language === 'en' ? 'Check for Updates…' : '检查更新 (test)')
-  }
-  await plexo.api.checkForUpdates()
-  const message = await plexo.evaluateMain(({ app, dialog }) => {
-    let shown: string | undefined
-    const original = dialog.showMessageBox
-    dialog.showMessageBox = ((options: Electron.MessageBoxOptions) => {
-      shown = options.message
-      return Promise.resolve({ response: 0, checkboxChecked: false })
-    }) as typeof dialog.showMessageBox
-    try {
-      const requireApp = process
-        .getBuiltinModule('node:module')
-        .createRequire(app.getAppPath() + '/package.json')
-      requireApp('electron-updater').autoUpdater.emit('update-not-available')
-      return shown
-    } finally {
-      dialog.showMessageBox = original
-    }
-  }, null)
-  expect(message).toBe(language === 'en' ? 'You’re up to date' : '已是最新版本 (test)')
+  expect(await savedLanguage(plexo)).toBe(language)
 }
 
 test.describe('language switching @smoke', () => {

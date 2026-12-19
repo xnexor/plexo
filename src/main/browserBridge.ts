@@ -109,7 +109,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
   if (req.method === 'GET' && path === '/ping') {
     noteExtension()
     return json(res, 200, cors, {
-      app: 'plexo',
+      app: 'plexo-babak',
       version: app.getVersion(),
       api: BRIDGE_API
     } satisfies BridgePing)

@@ -197,7 +197,7 @@ export const DownloadingScreen = memo(function DownloadingScreen({
       document.title = knownSize ? `Plexo — ${percent}%` : 'Plexo — downloading'
     }
     return () => {
-      document.title = 'Plexo'
+      document.title = 'Plexo Babak'
     }
   }, [percent, knownSize, isPaused, isQueued])
 

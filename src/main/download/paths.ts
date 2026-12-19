@@ -1,9 +1,14 @@
 import { app } from 'electron'
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, rm, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { markSparse } from './sparseFile'
 
 export function getDefaultDownloadsDir(): string {
+  // Plexo Babak: on Babak's Windows PC downloads belong in E:\twitter bot. Only the
+  // fallback changes — a folder the user picked (destinationDir/defaultDestinationDir
+  // in settings) still wins, and without an E: drive the system Downloads folder is used.
+  if (process.platform === 'win32' && existsSync('E:\\')) return 'E:\\twitter bot'
   return app.getPath('downloads')
 }
 

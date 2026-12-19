@@ -22,12 +22,11 @@ export default defineConfig({
     },
     build: { sourcemap: 'hidden' },
     define: {
-      ...telegramDefine,
-      __PLEXO_SENTRY_DSN__: JSON.stringify(process.env.SENTRY_DSN || '')
+      ...telegramDefine
     }
   },
   preload: {
-    build: { sourcemap: 'hidden', externalizeDeps: { exclude: ['@sentry/electron'] } },
+    build: { sourcemap: 'hidden' },
     resolve: {
       alias: {
         '@shared': resolve('src/shared')

@@ -194,6 +194,49 @@ export function acceptedLink(text: string): string | null {
   return null
 }
 
+export interface ParsedLinks {
+  /** Accepted links, in the order pasted, each only once. */
+  links: string[]
+  /** How many pasted copies of a link already in the list were dropped. */
+  duplicates: number
+  /** Non-empty lines with no downloadable link in them. */
+  invalid: string[]
+}
+
+/** Every downloadable link in pasted text, one per line as people copy them from a chat.
+ * A line may carry words around its link (a bot's caption, say): the link is taken out of it.
+ * Lines with no link, and repeat copies of a link already taken, are counted rather than
+ * silently swallowed, so the dialog can say what it left out. */
+export function parseLinks(text: string): ParsedLinks {
+  const links: string[] = []
+  const seen = new Set<string>()
+  const invalid: string[] = []
+  let duplicates = 0
+  const take = (candidate: string): void => {
+    // A link copied out of a sentence often brings its closing punctuation with it.
+    const link = acceptedLink(candidate.replace(/[)\].,;]+$/, ''))
+    if (!link) return
+    if (seen.has(link)) duplicates += 1
+    else {
+      seen.add(link)
+      links.push(link)
+    }
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const found = line.match(/https?:\/\/[^\s<>"']+|magnet:\?[^\s<>"']+/gi)
+    if (found) {
+      for (const candidate of found) take(candidate)
+      continue
+    }
+    const file = acceptedLink(line)
+    if (file) take(file)
+    else invalid.push(line)
+  }
+  return { links, duplicates, invalid }
+}
+
 /** Where a link's download comes from, in a word: its host. */
 export function sourceOf(url: string): string {
   try {

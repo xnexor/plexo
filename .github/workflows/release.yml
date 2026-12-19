@@ -51,21 +51,7 @@ jobs:
         run: npm ci
 
       - name: Build app
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: npm run build
-
-      - name: Upload private source maps
-        shell: bash
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
-        run: |
-          if [[ -n "$SENTRY_DSN" && -n "$SENTRY_AUTH_TOKEN" && -n "$SENTRY_ORG" && -n "$SENTRY_PROJECT" ]]; then
-            npx --no-install sentry-cli sourcemaps upload --release "plexo@$(node -p "require('./package.json').version")" out
-          fi
 
       # Without the certificate secrets the Mac build is unsigned, and can't update itself; without
       # the API key ones it's signed but not notarized. electron-builder's own CSC_LINK import, as
@@ -94,7 +80,7 @@ jobs:
           # electron-builder builds unsigned, quietly, when it finds no identity; such a build could
           # never install an update over a signed one.
           if [ -n "$signed" ]; then
-            for app in dist/mac/Plexo.app dist/mac-arm64/Plexo.app; do
+            for app in "dist/mac/Plexo Babak.app" "dist/mac-arm64/Plexo Babak.app"; do
               codesign --verify --deep --strict "$app"
               # -dvv: plain -dv leaves the Authority lines out.
               codesign -dvv "$app" 2>&1 | grep "^Authority=Developer ID Application" > /dev/null

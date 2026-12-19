@@ -4,7 +4,7 @@ import type { BrowserContext } from './types'
 
 /** Plexo listens on the first that's free and the extension tries them all, so a port another app
  * holds needs no setting. */
-export const BRIDGE_PORTS = [19288, 19289, 19290] as const
+export const BRIDGE_PORTS = [19388, 19389, 19390] as const
 /** Raised when an older extension or Plexo couldn't follow a change to /ping or /add. */
 export const BRIDGE_API = 1
 /** The extension waits a little longer than this, and Plexo adds nothing once it has given up,
@@ -12,7 +12,7 @@ export const BRIDGE_API = 1
 export const BRIDGE_DEADLINE_MS = 8000
 
 export interface BridgePing {
-  app: 'plexo'
+  app: 'plexo-babak'
   version: string
   api: number
 }

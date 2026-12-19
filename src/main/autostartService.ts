@@ -101,7 +101,7 @@ export function createAutostartService(env: Environment): AutostartService {
         (item) =>
           item.scope === 'user' &&
           item.path.toLowerCase() === env.executable.toLowerCase() &&
-          item.name === 'com.plexo.app'
+          item.name === 'com.plexo.babak'
       )
       const previous: Electron.Settings =
         env.platform === 'win32'
