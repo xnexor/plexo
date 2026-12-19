@@ -23,6 +23,10 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   `com.plexo.babak`, executable `plexo-babak`, its own user-data folder,
   `plexo-babak://` protocol and browser-bridge ports 19388–19390, so it does
   not touch the original Plexo's settings or Telegram session.
+- **Only new Telegram media.** The Saved Messages list hides anything already
+  downloading or finished, and repeat copies of the same file, so it shows
+  just what still needs downloading. Removing a finished download from
+  history brings its item back.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

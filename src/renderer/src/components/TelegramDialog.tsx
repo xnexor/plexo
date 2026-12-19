@@ -12,7 +12,7 @@ import {
   Smile,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { describeError, formatBytes, formatWhen } from '../utils/format'
 import { Button } from './ui/button'
@@ -370,8 +370,13 @@ function itemSize(item: TelegramMediaItem): string {
 }
 
 /** Saved Messages' downloadable media: pages of it, oldest page last, each row ticked to be
- * downloaded. Starting them hands each to the manager, queue and all. */
+ * downloaded. Starting them hands each to the manager, queue and all. Only new media shows:
+ * anything already downloading or finished (by message, or by the same file name and size
+ * forwarded again) and repeat copies within the list are hidden, so the list is just what
+ * still needs downloading. Removing a finished download from history brings its item back. */
 function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Element {
+  const history = useAppStore((store) => store.history)
+  const downloads = useAppStore((store) => store.downloads)
   const destinationDir = useAppStore((store) => store.destinationDir)
   const setDestinationDir = useAppStore((store) => store.setDestinationDir)
   const interfaces = useAppStore((store) => store.interfaces)
@@ -392,6 +397,25 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     const interval = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(interval)
   }, [])
+
+  const visibleItems = useMemo(() => {
+    const takenUrls = new Set<string>()
+    const takenFiles = new Set<string>()
+    for (const entry of [...history, ...Object.values(downloads)]) {
+      if (entry.kind !== 'telegram') continue
+      takenUrls.add(entry.url)
+      if (entry.totalBytes > 0) takenFiles.add(`${entry.fileName}\0${entry.totalBytes}`)
+    }
+    const seenFiles = new Set<string>()
+    return items.filter((item) => {
+      if (takenUrls.has(`telegram://saved-messages/${item.messageId}`)) return false
+      if (item.totalBytes <= 0) return true
+      const key = `${item.fileName}\0${item.totalBytes}`
+      if (takenFiles.has(key) || seenFiles.has(key)) return false
+      seenFiles.add(key)
+      return true
+    })
+  }, [items, history, downloads])
 
   const loadPage = useCallback(async (olderThan?: number): Promise<void> => {
     setLoading(true)
@@ -427,7 +451,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     // Telegram downloads used to silently re-enable every detected interface.
     const enabled = interfaces.filter((iface) => !networkPreferences[iface.id]?.off)
     const interfaceIds = (enabled.length > 0 ? enabled : interfaces).map((iface) => iface.id)
-    const picks = items.filter((item) => selected.has(item.messageId))
+    const picks = visibleItems.filter((item) => selected.has(item.messageId))
     for (const item of picks) {
       window.plexo
         .startDownload({
@@ -456,7 +480,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
       return next
     })
 
-  const picked = items.filter((item) => selected.has(item.messageId))
+  const picked = visibleItems.filter((item) => selected.has(item.messageId))
   const pickedBytes = picked.reduce((sum, item) => sum + item.totalBytes, 0)
 
   return (
@@ -466,7 +490,8 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           that are still there. */}
       <div className="flex items-center justify-between px-5 pt-2">
         <span className="font-mono text-[11px] leading-none text-muted-foreground">
-          {items.length > 0 && `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+          {visibleItems.length > 0 &&
+            `${visibleItems.length} new ${visibleItems.length === 1 ? 'item' : 'items'}`}
         </span>
         <Tooltip>
           <TooltipTrigger
@@ -487,13 +512,13 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
         </Tooltip>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
-        {items.length === 0 && !loading && !error ? (
+        {visibleItems.length === 0 && !loading && !error ? (
           <p className="py-8 text-center text-[12.5px] text-muted-foreground">
-            No downloadable media in Saved Messages.
+            No new media in Saved Messages — everything here is already downloaded.
           </p>
         ) : (
           <div role="group" aria-label="Saved Messages media">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <label
                 key={item.messageId}
                 className="flex items-center gap-3 rounded-lg px-1 py-1.5"
@@ -550,11 +575,11 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           {destinationDir.split(/[\\/]/).pop() || destinationDir}
         </Button>
         <div className="flex-1" />
-        <Button type="button" disabled={starting || selected.size === 0} onClick={downloadSelected}>
+        <Button type="button" disabled={starting || picked.length === 0} onClick={downloadSelected}>
           <Send data-icon="inline-start" />
-          {selected.size === 0
+          {picked.length === 0
             ? 'Download'
-            : `Download ${selected.size}${pickedBytes > 0 ? ` · ${formatBytes(pickedBytes)}` : ''}`}
+            : `Download ${picked.length}${pickedBytes > 0 ? ` · ${formatBytes(pickedBytes)}` : ''}`}
         </Button>
       </div>
     </div>

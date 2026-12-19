@@ -105,6 +105,14 @@ test.describe('Telegram Saved Messages downloads', () => {
     // And the bytes are the fake's, in the right places.
     await expectDownloadedBytes(plexo, 'clip', 3 * KB * KB, 11)
     await expectDownloadedBytes(plexo, 'shot', 2 * KB * KB, 22)
+
+    // Only new media shows: the two just downloaded are gone from the list,
+    // the one not downloaded yet is still there.
+    await plexo.page.getByRole('button', { name: 'Telegram' }).first().click()
+    const relisted = plexo.page.getByRole('group', { name: 'Saved Messages media' })
+    await expect(relisted).toContainText('flaky.zip')
+    await expect(relisted).not.toContainText('clip.mp4')
+    await expect(relisted).not.toContainText('shot.jpg')
   })
 
   test('a flaky file survives a flood-wait, a stale file reference and region caps', async ({
