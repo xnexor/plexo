@@ -28,12 +28,18 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   just what still needs downloading. Removing a finished download from
   history brings its item back. A **Select all** tick above the list
   selects every new item at once.
+- **Telegram downloads use every network.** Readers are spread across the
+  enabled networks and each Telegram connection is bound to its reader's
+  interface (IP_UNICAST_IF on Windows), instead of everything leaving by the
+  default route while the other networks sat at zero. Photos, whose size
+  Telegram does not say ahead of time, now end on their short final chunk
+  instead of failing with OFFSET_INVALID.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 
 ## Telegram
 
-Unchanged from upstream: the app only ever reads Saved Messages (the `'me'`
+Mostly unchanged from upstream: the app only ever reads Saved Messages (the `'me'`
 peer), downloads file chunks, and stores the session sealed with the OS
 safe-storage. The session itself is still a full-account session — Telegram
 offers no Saved-Messages-only key — so sign in only with the secondary

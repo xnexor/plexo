@@ -12,7 +12,10 @@ import QRCode from 'qrcode'
 import bigInt from 'big-integer'
 import { app, safeStorage } from 'electron'
 import { readFile, rm, writeFile } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
+import type { Socket } from 'node:net'
 import { join } from 'node:path'
+import { connectFrom, deviceBindingSupported } from '../network/deviceBinding'
 import type { TelegramFileSource } from '../download/telegramTransfer'
 import { TelegramFileError } from '../download/telegramTransfer'
 import type {
@@ -293,6 +296,127 @@ const isAuthLossError = (error: unknown): boolean =>
     (error as { errorMessage?: string; message?: string } | null)?.errorMessage ??
       describeError(error)
   )
+
+/**
+ * GramJS's PromisedNetSockets shape (connect/read/readExactly/readAll/write/close), but
+ * the raw socket comes from connectFrom bound to one interface — on Windows the network
+ * id is the adapter name (singbox_tun2), so IP_UNICAST_IF pins the connection to that
+ * TUN. Without this every Telegram connection leaves by the OS default route and only
+ * the first network ever carries bytes. A bind that cannot be made is an error, never a
+ * silent fall back to the default route: the bytes would be credited to a network that
+ * did not carry them.
+ */
+class BoundPromisedSocket {
+  private client: Socket | undefined
+  private closed = true
+  private stream = Buffer.alloc(0)
+  private canRead: Promise<boolean> | undefined
+  private resolveRead: ((value: boolean) => void) | undefined
+
+  constructor(
+    private readonly device: string,
+    private readonly proxy?: unknown
+  ) {}
+
+  async connect(port: number, ip: string): Promise<this> {
+    if (this.proxy) {
+      throw new TelegramFileError(
+        'network',
+        'Telegram downloads cannot bind to a network through a proxy.'
+      )
+    }
+    if (!(await deviceBindingSupported())) {
+      throw new TelegramFileError(
+        'network',
+        `Per-network binding is unavailable, so Telegram cannot use ${this.device}.`
+      )
+    }
+    const family = ip.includes(':') ? 'IPv6' : 'IPv4'
+    const localAddress = networkInterfaces()[this.device]?.find(
+      (address) => address.family === family && !address.internal
+    )?.address
+    if (!localAddress && process.platform === 'darwin') {
+      // macOS routes by source address alone; with none for this device there is
+      // nothing to bind with.
+      throw new TelegramFileError('network', `No ${family} address on ${this.device}.`)
+    }
+    this.stream = Buffer.alloc(0)
+    this.canRead = new Promise((resolve) => {
+      this.resolveRead = resolve
+    })
+    const socket = connectFrom(localAddress, ip, port, this.device)
+    this.client = socket
+    this.closed = false
+    socket.on('data', (message: Buffer) => {
+      this.stream = Buffer.concat([this.stream, message])
+      this.resolveRead?.(true)
+    })
+    socket.on('close', () => {
+      this.closed = true
+      this.resolveRead?.(false)
+    })
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('error', reject)
+    })
+    // After connecting, an error just closes the socket; reads then fail as closed.
+    socket.on('error', () => {
+      this.closed = true
+      this.resolveRead?.(false)
+    })
+    return this
+  }
+
+  async read(number: number): Promise<Buffer> {
+    if (this.closed) throw new Error('NetSocket was closed')
+    await this.canRead
+    if (this.closed && this.stream.length === 0) throw new Error('NetSocket was closed')
+    const toReturn = this.stream.subarray(0, number)
+    this.stream = this.stream.subarray(number)
+    if (this.stream.length === 0) {
+      this.canRead = new Promise((resolve) => {
+        this.resolveRead = resolve
+      })
+    }
+    return Buffer.from(toReturn)
+  }
+
+  async readExactly(number: number): Promise<Buffer> {
+    let readData = Buffer.alloc(0)
+    while (number > 0) {
+      const thisTime = await this.read(number)
+      readData = Buffer.concat([readData, thisTime])
+      number -= thisTime.length
+    }
+    return readData
+  }
+
+  async readAll(): Promise<Buffer> {
+    if (this.closed || !(await this.canRead)) throw new Error('NetSocket was closed')
+    const toReturn = this.stream
+    this.stream = Buffer.alloc(0)
+    this.canRead = new Promise((resolve) => {
+      this.resolveRead = resolve
+    })
+    return toReturn
+  }
+
+  write(data: Buffer): void {
+    if (this.closed || !this.client) throw new Error('NetSocket was closed')
+    this.client.write(data)
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    this.resolveRead?.(false)
+    this.client?.destroy()
+    this.client?.unref()
+  }
+
+  toString(): string {
+    return 'BoundPromisedSocket'
+  }
+}
 
 /** What the window's handlers and the download manager need of the Telegram service — one
  * interface, so the e2e double (fake.ts) can stand in for the real one. */
@@ -779,7 +903,8 @@ export class TelegramService implements TelegramServiceApi {
    * spreads requests across several properly-registered connections per data center (hand
    * rolled senders trip Telegram's duplicate-session protection and get the login killed),
    * retries on its own, follows data-center migrations, and speaks CDN when the file lives
-   * there. */
+   * there. Each reader's chunks go through connections bound to its own interface, so the
+   * enabled networks share the download instead of the default route taking it all. */
   async fileSource(messageId: number): Promise<TelegramFileSource> {
     // The returned source object's methods call back into the service through this.
     const authLoss = (): Promise<void> => this.authLoss()
@@ -801,11 +926,14 @@ export class TelegramService implements TelegramServiceApi {
       owned: boolean
       load: number
     }
-    const pool: Connection[] = []
+    // One pool per interface: a connection bound to singbox_tun2 must never serve a
+    // chunk credited to singbox_tun3. The empty key is the unbound (default-route) pool.
+    const pools = new Map<string, Connection[]>()
     let sourceDisposed = false
 
     const disposePool = async (): Promise<void> => {
-      const entries = pool.splice(0, pool.length)
+      const entries = [...pools.values()].flat()
+      pools.clear()
       for (const entry of entries) {
         if (!entry.owned) continue
         await entry.sender.disconnect().catch(() => {})
@@ -815,8 +943,11 @@ export class TelegramService implements TelegramServiceApi {
     const requestChunk = async (
       offset: number,
       limit: number,
-      guard: AbortSignal
+      guard: AbortSignal,
+      interfaceId?: string
     ): Promise<Buffer> => {
+      const pool = pools.get(interfaceId ?? '') ?? []
+      pools.set(interfaceId ?? '', pool)
       // A connection with nothing in flight takes the chunk without an await in between, so
       // simultaneous readers spread out instead of piling onto the same one.
       let entry: Connection | undefined
@@ -828,7 +959,7 @@ export class TelegramService implements TelegramServiceApi {
         if (!entry || candidate.load < entry.load) entry = candidate
       }
       if (!entry || (entry.load >= 1 && pool.length < FILE_SENDER_POOL)) {
-        const created = await this.createSender(located!.dcId)
+        const created = await this.createSender(located!.dcId, interfaceId)
         entry = { sender: created.sender, owned: created.owned, load: 0 }
         pool.push(entry)
       }
@@ -878,7 +1009,12 @@ export class TelegramService implements TelegramServiceApi {
         // telegramTransfer.ts.
         located = await locateNow()
       },
-      async request(offset: number, limit: number, signal: AbortSignal): Promise<Buffer> {
+      async request(
+        offset: number,
+        limit: number,
+        signal: AbortSignal,
+        interfaceId?: string
+      ): Promise<Buffer> {
         if (sourceDisposed) {
           throw new TelegramFileError('other', 'This download was stopped.')
         }
@@ -887,7 +1023,7 @@ export class TelegramService implements TelegramServiceApi {
         // on this connection if it recovers, or the pool replaces it if it doesn't.
         const guard = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
         try {
-          return await requestChunk(offset, limit, guard)
+          return await requestChunk(offset, limit, guard, interfaceId)
         } catch (error) {
           if (error instanceof TelegramFileError || signal.aborted) throw error
           if (isAuthLossError(error)) {
@@ -906,7 +1042,7 @@ export class TelegramService implements TelegramServiceApi {
             // The connections target the wrong DC now: drop them and follow the file.
             await disposePool()
             located = { ...located!, dcId: error.newDc }
-            return await requestChunk(offset, limit, guard)
+            return await requestChunk(offset, limit, guard, interfaceId)
           }
           throw asFileError(error)
         }
@@ -952,9 +1088,15 @@ export class TelegramService implements TelegramServiceApi {
   /** One fresh connection to `dcId` under this login: a GramJS exported sender, connected and
    * authorized explicitly. The client's own connect helper is deliberately not used — it
    * writes the authorization handshake into a shared init object, so several connections
-   * created at once clobber each other's handshake (AUTH_BYTES_INVALID). Falls back to the
-   * client's shared pooled sender when any of this fails. */
-  private async createSender(dcId: number): Promise<{ sender: MTProtoSender; owned: boolean }> {
+   * created at once clobber each other's handshake (AUTH_BYTES_INVALID). With an
+   * interfaceId the connection is bound to that interface and a failure is a network
+   * error the reader retries — never the shared sender, which would leave by the default
+   * route while the bytes are credited to this interface. Without one, the old fall back
+   * to the client's shared pooled sender stands. */
+  private async createSender(
+    dcId: number,
+    interfaceId?: string
+  ): Promise<{ sender: MTProtoSender; owned: boolean }> {
     const client = await this.ready()
     const internals = client as unknown as {
       _createExportedSender(dcId: number): MTProtoSender
@@ -981,6 +1123,14 @@ export class TelegramService implements TelegramServiceApi {
       // instead, as the client's own connect helper does.
       const hasKey = !!sender.authKey?.getKey()
       const dc = await client.getDC(dcId, hasKey)
+      const device = interfaceId || undefined
+      const socketClass = device
+        ? class extends BoundPromisedSocket {
+            constructor(proxy?: unknown) {
+              super(device as string, proxy)
+            }
+          }
+        : internals.networkSocket
       const connection = new internals._connection({
         ip: dc.ipAddress,
         port: dc.port,
@@ -988,7 +1138,7 @@ export class TelegramService implements TelegramServiceApi {
         loggers: internals._log,
         proxy: internals._proxy,
         testServers: internals.testServers,
-        socket: internals.networkSocket
+        socket: socketClass
       })
       // A connection attempt that hangs (an unreachable DC) must not hold the download; the
       // loser of the race is disconnected and the client's shared sender carries on instead.
@@ -1039,12 +1189,22 @@ export class TelegramService implements TelegramServiceApi {
         )
       })
       return { sender, owned: true }
-    } catch {
+    } catch (cause) {
       if (sender) void sender.disconnect().catch(() => {})
+      if (interfaceId) {
+        throw cause instanceof TelegramFileError
+          ? cause
+          : new TelegramFileError('network', describeError(cause), undefined, cause)
+      }
       try {
         return { sender: await internals.getSender(dcId), owned: false }
-      } catch (cause) {
-        throw new TelegramFileError('network', describeError(cause), undefined, cause)
+      } catch (fallbackCause) {
+        throw new TelegramFileError(
+          'network',
+          describeError(fallbackCause),
+          undefined,
+          fallbackCause
+        )
       }
     }
   }

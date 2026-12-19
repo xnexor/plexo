@@ -103,10 +103,10 @@ test.describe('Telegram Saved Messages downloads', () => {
     const video = finished.find((state) => state.fileName.startsWith('clip'))
     const photo = finished.find((state) => state.fileName.startsWith('shot'))
     expect(video?.totalBytes).toBe(3 * KB * KB)
-    expect(photo?.totalBytes).toBe(2 * KB * KB)
+    expect(photo?.totalBytes).toBe(2 * KB * KB + 12345)
     // And the bytes are the fake's, in the right places.
     await expectDownloadedBytes(plexo, 'clip', 3 * KB * KB, 11)
-    await expectDownloadedBytes(plexo, 'shot', 2 * KB * KB, 22)
+    await expectDownloadedBytes(plexo, 'shot', 2 * KB * KB + 12345, 22)
 
     // Only new media shows: the two just downloaded are gone from the list,
     // the one not downloaded yet is still there.

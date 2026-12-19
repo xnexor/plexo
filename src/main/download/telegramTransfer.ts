@@ -24,7 +24,13 @@ import {
 export interface TelegramFileSource {
   /** True when the size is unknown (a photo): requests run until an empty answer. */
   unknownSize: boolean
-  request(offset: number, limit: number, signal: AbortSignal): Promise<Buffer>
+  request(
+    offset: number,
+    limit: number,
+    signal: AbortSignal,
+    /** The network this chunk must leave through, when the reader has one. */
+    interfaceId?: string
+  ): Promise<Buffer>
   /** The file's reference went stale (Telegram expires them within a day): find the file
    * again, so the next request carries a fresh one. */
   refresh(): Promise<void>
@@ -81,6 +87,10 @@ interface Prefetch {
   block: HttpBlockState
   /** The file offset this request asks for. */
   offset: number
+  /** The network this chunk was requested through: what its bytes are credited to. */
+  networkId: string
+  /** How many bytes were asked for: a shorter answer is the end of an unknown-size file. */
+  limit: number
   promise: Promise<Buffer | Error>
 }
 
@@ -201,7 +211,7 @@ export class TelegramTransfer implements Transfer {
     const controller = new AbortController()
     const reader: TelegramReaderState = {
       id: ++this.readerIds,
-      interfaceId: state.networks.find((network) => network.enabled)?.id ?? '',
+      interfaceId: this.leastLoadedNetwork()?.id ?? '',
       bytesDownloaded: 0,
       speedBytesPerSec: 0,
       status: 'pending'
@@ -228,12 +238,31 @@ export class TelegramTransfer implements Transfer {
     )
   }
 
+  /** The enabled network with the fewest readers on it — where a new reader, or one whose
+   * network was turned off, goes. Ties keep the networks' own order. */
+  private leastLoadedNetwork(except?: TelegramReaderState): TelegramDownloadNetwork | undefined {
+    const { state } = this.runtime
+    let best: TelegramDownloadNetwork | undefined
+    let bestLoad = Infinity
+    for (const network of state.networks) {
+      if (!network.enabled) continue
+      const load = state.readers.filter(
+        (reader) => reader !== except && reader.interfaceId === network.id
+      ).length
+      if (load < bestLoad) {
+        best = network
+        bestLoad = load
+      }
+    }
+    return best
+  }
+
   private networkOf(reader: TelegramReaderState): TelegramDownloadNetwork | undefined {
     const { state } = this.runtime
-    const network =
+    return (
       state.networks.find((entry) => entry.id === reader.interfaceId && entry.enabled) ??
-      state.networks.find((entry) => entry.enabled)
-    return network
+      this.leastLoadedNetwork(reader)
+    )
   }
 
   /** Claims the first pending block for `reader`, synchronously — no other reader can take
@@ -349,22 +378,32 @@ export class TelegramTransfer implements Transfer {
     source: TelegramFileSource
   ): Promise<BlockOutcome> {
     const { state, meters } = this.runtime
-    const networkId = reader.interfaceId
     const endOf = (block: HttpBlockState): number =>
       block.rangeEnd === null ? Number.MAX_SAFE_INTEGER : block.rangeEnd + 1
 
-    const fire = (block: HttpBlockState, offset: number): Prefetch => ({
-      block,
-      offset,
-      promise: source
-        .request(offset, this.chunkSize(block, offset), self.controller.signal)
-        .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
-    })
+    const fire = (block: HttpBlockState, offset: number): Prefetch => {
+      // Re-checked per chunk: a network turned off mid-block moves the reader (and its
+      // next chunk) to the least-loaded enabled one instead of stranding it.
+      const network = this.networkOf(reader)
+      if (network) reader.interfaceId = network.id
+      const networkId = reader.interfaceId
+      block.interfaceId = networkId
+      const limit = this.chunkSize(block, offset)
+      return {
+        block,
+        offset,
+        networkId,
+        limit,
+        promise: source
+          .request(offset, limit, self.controller.signal, networkId || undefined)
+          .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+      }
+    }
 
     let prefetch: Prefetch = fire(firstBlock, firstBlock.rangeStart + firstBlock.bytesDownloaded)
 
     while (true) {
-      const { block, offset } = prefetch
+      const { block, offset, networkId } = prefetch
       const settled = await prefetch.promise
       if (settled instanceof Error) {
         this.handBack(block)
@@ -372,6 +411,17 @@ export class TelegramTransfer implements Transfer {
           return { type: 'stopped' }
         }
         const code = (settled as { errorMessage?: string }).errorMessage ?? settled.message ?? ''
+        if (/OFFSET_INVALID/.test(code) && block.rangeEnd === null && offset > block.rangeStart) {
+          // A photo whose bytes are already all here: the request past its end (or at
+          // its unaligned end, where a resumed photo's frontier sits) is answered with
+          // OFFSET_INVALID, not an empty chunk. The offset is the file's size.
+          state.totalBytes = offset
+          advanceBlock(block, networkId, offset - block.rangeStart)
+          block.status = 'completed'
+          recomputeAggregates(state, this.runtime.blocks)
+          this.host.scheduleUpdate()
+          return { type: 'completed' }
+        }
         if (/FILE_REFERENCE/.test(code) && this.refreshes < MAX_REFERENCE_REFRESHES) {
           // The file's reference expired — Telegram's do, within a day: find the file again
           // and take the block at the fresh reference.
@@ -401,14 +451,18 @@ export class TelegramTransfer implements Transfer {
       const remaining = endOf(block) - offset
       const usable = Math.min(settled.length, remaining)
       const nextOffset = offset + usable
-      const blockFinished = nextOffset >= endOf(block)
+      // An unknown-size file (a photo) ends with a short answer: asking for the next
+      // chunk at that unaligned offset is OFFSET_INVALID, so a short answer is the end,
+      // not a chunk to continue from. (GramJS reads it the same way.)
+      const atEnd = block.rangeEnd === null && settled.length < prefetch.limit
+      const blockFinished = atEnd || nextOffset >= endOf(block)
 
       // Claim and fire the next chunk before writing this one.
       let next: Prefetch | undefined
       if ((state.status as DownloadStatus) === 'downloading' && !self.controller.signal.aborted) {
         if (!blockFinished) {
           next = fire(block, nextOffset)
-        } else {
+        } else if (!atEnd) {
           const claimed = this.claimBlock(reader)
           if (claimed) next = fire(claimed, claimed.rangeStart + claimed.bytesDownloaded)
         }
@@ -438,7 +492,14 @@ export class TelegramTransfer implements Transfer {
         block.status = 'completed'
         recomputeAggregates(state, this.runtime.blocks)
       }
+      if (atEnd) {
+        // The photo's size is known now that its last, short chunk is written.
+        state.totalBytes = nextOffset
+        block.status = 'completed'
+        recomputeAggregates(state, this.runtime.blocks)
+      }
       this.host.scheduleUpdate()
+      if (atEnd) return { type: 'completed' }
 
       if (next) {
         prefetch = next

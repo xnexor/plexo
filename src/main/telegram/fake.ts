@@ -62,7 +62,9 @@ const FAKE_MEDIA: FakeFile[] = [
 ]
 
 /** The photo's real length: the download learns it at the empty answer. */
-const PHOTO_ACTUAL_BYTES = 2 * KB * KB
+/** Deliberately not chunk-aligned: a photo ends with a short answer, and asking for
+ * the next chunk at that offset is OFFSET_INVALID on the real server. */
+const PHOTO_ACTUAL_BYTES = 2 * KB * KB + 12345
 
 /** xorshift32 — the same deterministic pattern the test origin serves. */
 class SeededBytes {
@@ -102,7 +104,12 @@ class FakeFileSource {
     return this.file.size === 0 ? PHOTO_ACTUAL_BYTES : this.file.size
   }
 
-  async request(offset: number, limit: number, _signal?: AbortSignal): Promise<Buffer> {
+  async request(
+    offset: number,
+    limit: number,
+    _signal?: AbortSignal,
+    _interfaceId?: string
+  ): Promise<Buffer> {
     this.requests += 1
     if (testKnobs.telegramDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, testKnobs.telegramDelayMs))
@@ -115,6 +122,9 @@ class FakeFileSource {
     }
     if (this.file.limitCap !== undefined && limit > this.file.limitCap) {
       throw new TelegramFileError('other', 'LIMIT_INVALID')
+    }
+    if (offset % 4096 !== 0) {
+      throw new TelegramFileError('other', 'OFFSET_INVALID')
     }
     if (offset >= this.servedBytes) return Buffer.alloc(0)
     return this.generator.slice(offset, Math.min(limit, this.servedBytes - offset))
@@ -216,8 +226,8 @@ export class FakeTelegramService implements TelegramServiceApi {
       get unknownSize(): boolean {
         return source.unknownSize
       },
-      request: (offset: number, limit: number, signal?: AbortSignal) =>
-        source.request(offset, limit, signal),
+      request: (offset: number, limit: number, signal?: AbortSignal, interfaceId?: string) =>
+        source.request(offset, limit, signal, interfaceId),
       refresh: (): Promise<void> => source.refresh(),
       dispose: async (): Promise<void> => {}
     }
