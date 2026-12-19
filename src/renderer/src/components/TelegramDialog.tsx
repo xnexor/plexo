@@ -375,6 +375,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const destinationDir = useAppStore((store) => store.destinationDir)
   const setDestinationDir = useAppStore((store) => store.setDestinationDir)
   const interfaces = useAppStore((store) => store.interfaces)
+  const networkPreferences = useAppStore((store) => store.networkPreferences)
   const loadInterfaces = useAppStore((store) => store.loadInterfaces)
 
   const [items, setItems] = useState<TelegramMediaItem[]>([])
@@ -422,7 +423,10 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const downloadSelected = (): void => {
     if (selected.size === 0) return
     setStarting(true)
-    const interfaceIds = interfaces.map((iface) => iface.id)
+    // Honour the networks left off in the last download pick, like New download does;
+    // Telegram downloads used to silently re-enable every detected interface.
+    const enabled = interfaces.filter((iface) => !networkPreferences[iface.id]?.off)
+    const interfaceIds = (enabled.length > 0 ? enabled : interfaces).map((iface) => iface.id)
     const picks = items.filter((item) => selected.has(item.messageId))
     for (const item of picks) {
       window.plexo

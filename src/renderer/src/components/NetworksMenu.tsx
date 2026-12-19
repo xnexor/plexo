@@ -37,10 +37,13 @@ export function NetworksMenu({
     }
   }
   const total = [...speeds.values()].reduce((sum, speed) => sum + speed, 0)
+  const enabledCount = interfaces.filter((iface) => !preferences[iface.id]?.off).length
   const networkLabel =
     interfaces.length === 0
       ? 'No network'
-      : `${interfaces.length} ${interfaces.length === 1 ? 'network' : 'networks'}`
+      : enabledCount < interfaces.length
+        ? `${enabledCount} of ${interfaces.length} networks`
+        : `${interfaces.length} ${interfaces.length === 1 ? 'network' : 'networks'}`
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
