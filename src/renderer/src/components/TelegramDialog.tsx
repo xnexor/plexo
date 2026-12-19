@@ -482,6 +482,16 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
 
   const picked = visibleItems.filter((item) => selected.has(item.messageId))
   const pickedBytes = picked.reduce((sum, item) => sum + item.totalBytes, 0)
+  const allSelected = visibleItems.length > 0 && picked.length === visibleItems.length
+  const toggleAll = (on: boolean): void =>
+    setSelected((previous) => {
+      const next = new Set(previous)
+      for (const item of visibleItems) {
+        if (on) next.add(item.messageId)
+        else next.delete(item.messageId)
+      }
+      return next
+    })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -489,9 +499,21 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           was open, so the list can be asked for its newest page again. Ticks stay on rows
           that are still there. */}
       <div className="flex items-center justify-between px-5 pt-2">
-        <span className="font-mono text-[11px] leading-none text-muted-foreground">
-          {visibleItems.length > 0 &&
-            `${visibleItems.length} new ${visibleItems.length === 1 ? 'item' : 'items'}`}
+        <span className="flex items-center gap-3">
+          {visibleItems.length > 0 && (
+            <label className="flex items-center gap-2 text-[12px] font-medium">
+              <Checkbox
+                checked={allSelected}
+                indeterminate={picked.length > 0 && !allSelected}
+                onCheckedChange={(checked) => toggleAll(checked)}
+              />
+              Select all
+            </label>
+          )}
+          <span className="font-mono text-[11px] leading-none text-muted-foreground">
+            {visibleItems.length > 0 &&
+              `${visibleItems.length} new ${visibleItems.length === 1 ? 'item' : 'items'}`}
+          </span>
         </span>
         <Tooltip>
           <TooltipTrigger

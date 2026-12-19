@@ -26,7 +26,8 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
 - **Only new Telegram media.** The Saved Messages list hides anything already
   downloading or finished, and repeat copies of the same file, so it shows
   just what still needs downloading. Removing a finished download from
-  history brings its item back.
+  history brings its item back. A **Select all** tick above the list
+  selects every new item at once.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

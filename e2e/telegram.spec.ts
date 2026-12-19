@@ -83,8 +83,10 @@ test.describe('Telegram Saved Messages downloads', () => {
     await expect(list).toContainText('clip.mp4')
     await expect(list).toContainText('shot.jpg')
 
-    await plexo.page.getByText('clip.mp4').click()
-    await plexo.page.getByText('shot.jpg').click()
+    // Select all ticks every new item; unticking one leaves the other two.
+    await plexo.page.getByText('Select all').click()
+    await expect(plexo.page.getByRole('button', { name: /Download 3/ })).toBeVisible()
+    await plexo.page.getByText('flaky.zip').click()
     await plexo.page.getByRole('button', { name: /Download 2/ }).click()
 
     await expect
