@@ -1,6 +1,6 @@
 {
   "name": "plexo-babak",
-  "version": "1.0.0-babak.4",
+  "version": "1.0.0-babak.5",
   "description": "Plexo Babak \u2014 personal fork: multi-network downloads, many links at once, no crash reporting, no automatic updates",
   "main": "./out/main/index.js",
   "author": "Anmol Kapil",

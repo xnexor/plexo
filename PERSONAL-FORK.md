@@ -34,6 +34,15 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   default route while the other networks sat at zero. Photos, whose size
   Telegram does not say ahead of time, now end on their short final chunk
   instead of failing with OFFSET_INVALID.
+- **Telegram connection drops recover.** A dropped or timed-out connection is
+  dropped from the pool and rebuilt instead of being retried until the reader
+  gives up; building a connection and locating the file are time-bounded, a
+  dead main client is reconnected (or rebuilt from the same session) instead
+  of hanging every download at zero, a reader that still gives up is replaced
+  while the others carry on, and the real failure reason is shown instead of
+  a bare "Aborted". Restarting the app is no longer the fix.
+- **Pause all / Resume all.** One click in the downloads header pauses the
+  whole queue (progress kept) or resumes everything paused.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

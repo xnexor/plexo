@@ -36,6 +36,8 @@ interface FakeFile {
   staleReference?: number
   /** Requests larger than this answer LIMIT_INVALID — a per-region cap, as the real server. */
   limitCap?: number
+  /** This many requests after the other faults answer as a dropped connection. */
+  drops?: number
 }
 
 const FAKE_MEDIA: FakeFile[] = [
@@ -57,7 +59,8 @@ const FAKE_MEDIA: FakeFile[] = [
     seed: 33,
     floodWaits: 1,
     staleReference: 1,
-    limitCap: 64 * KB
+    limitCap: 64 * KB,
+    drops: 3
   }
 ]
 
@@ -119,6 +122,14 @@ class FakeFileSource {
     }
     if (this.file.floodWaits !== undefined && this.requests <= this.file.floodWaits) {
       throw new TelegramFileError('rate', 'FLOOD_WAIT_1', 1)
+    }
+    const faulted = (this.file.staleReference ?? 0) + (this.file.floodWaits ?? 0)
+    if (
+      this.file.drops !== undefined &&
+      this.requests > faulted &&
+      this.requests <= faulted + this.file.drops
+    ) {
+      throw new TelegramFileError('network', 'The connection to Telegram dropped.')
     }
     if (this.file.limitCap !== undefined && limit > this.file.limitCap) {
       throw new TelegramFileError('other', 'LIMIT_INVALID')

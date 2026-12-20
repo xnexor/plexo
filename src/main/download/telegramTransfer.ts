@@ -59,9 +59,14 @@ export const FILE_CHUNK_BYTES = 1024 * 1024
 /** Readers, each holding one dedicated connection to Telegram's DC under the same login —
  * the shape of a fast download in Telegram's own desktop client. */
 export const READER_POOL = 8
-const MAX_RETRIES = 8
+const MAX_RETRIES = 12
 const RETRY_BASE_MS = 1_000
-const RETRY_MAX_MS = 15_000
+const RETRY_MAX_MS = 30_000
+/** Readers that gave up on a dropped connection since the last chunk landed, before the
+ * whole download does: a dead reader is replaced (its connection rebuilt) rather than
+ * failing a download the other networks are still carrying. Bounded, so a Telegram that
+ * stays unreachable still ends the download — resumable — instead of looping forever. */
+const MAX_DEAD_READERS = READER_POOL * 2
 /** A rate-limit wait longer than this ends the download (resumable) rather than holding it. */
 const RATE_WAIT_MAX_MS = 120_000
 /** The most times a download re-locates its file over stale references. */
@@ -79,7 +84,7 @@ type BlockOutcome =
   | { type: 'completed' }
   | { type: 'stopped' }
   | { type: 'retry'; waitMs: number }
-  | { type: 'give-up'; error: unknown }
+  | { type: 'give-up'; error: unknown; fatal?: boolean }
 
 /** A chunk request already in flight, settled with an Error rather than rejecting, so a
  * prefetch outliving its reader can never be an unhandled rejection. */
@@ -119,6 +124,8 @@ export class TelegramTransfer implements Transfer {
   private lastHalveAt = 0
   /** How many times the file was re-located over stale references. */
   private refreshes = 0
+  /** See MAX_DEAD_READERS. */
+  private deadReaders = 0
 
   constructor(
     private readonly runtime: TelegramTransferTarget,
@@ -127,7 +134,15 @@ export class TelegramTransfer implements Transfer {
   ) {}
 
   private source(): Promise<TelegramFileSource> {
-    this.sourcePromise ??= Promise.resolve(this.makeSource())
+    if (!this.sourcePromise) {
+      const promise = Promise.resolve(this.makeSource())
+      this.sourcePromise = promise
+      // A source that failed to open must not poison every later reader with the same
+      // rejection: forget it, so the next reader locates the file again from scratch.
+      promise.catch(() => {
+        if (this.sourcePromise === promise) this.sourcePromise = undefined
+      })
+    }
     return this.sourcePromise
   }
 
@@ -150,12 +165,13 @@ export class TelegramTransfer implements Transfer {
     const { state } = this.runtime
     // A photo's size is unknown, so its one block runs sequentially; everything else splits
     // across the pool.
-    const desired = photoDownload(this.runtime.requestPayload)
-      ? 1
-      : Math.max(
-          1,
-          Math.min(READER_POOL, state.blocks.filter((block) => block.status !== 'completed').length)
-        )
+    const incomplete = state.blocks.filter((block) => block.status !== 'completed').length
+    const desired =
+      incomplete === 0
+        ? 0
+        : photoDownload(this.runtime.requestPayload)
+          ? 1
+          : Math.min(READER_POOL, incomplete)
     while (this.workers.size < desired && this.readers.size < desired) {
       this.addReader()
     }
@@ -188,6 +204,7 @@ export class TelegramTransfer implements Transfer {
     this.maxChunkBytes = FILE_CHUNK_BYTES
     this.lastHalveAt = 0
     this.refreshes = 0
+    this.deadReaders = 0
     void this.disposeSource()
   }
 
@@ -234,6 +251,9 @@ export class TelegramTransfer implements Transfer {
         if (index >= 0) state.readers.splice(index, 1)
         if (this.workers.size === 0) void this.disposeSource()
         this.host.scheduleUpdate()
+        // A reader that gave up on a dropped connection leaves its block behind: replace
+        // it (a fresh connection) while the download still runs.
+        if (!this.stopped && state.status === 'downloading') this.reconcile()
       })
     )
   }
@@ -342,7 +362,15 @@ export class TelegramTransfer implements Transfer {
         }
         continue
       }
-      // give-up: the reader is done, and the download fails with it.
+      // give-up: this reader's connection is done. Unless the failure is fatal (signed
+      // out, file gone, a long rate limit), the download only fails once readers keep
+      // dying with no chunk landing in between — until then this reader is replaced.
+      if (!outcome.fatal && this.workers.size > 1 && this.deadReaders < MAX_DEAD_READERS) {
+        this.deadReaders += 1
+        reader.status = 'cancelled'
+        reader.currentBlockIndex = undefined
+        break
+      }
       this.host.failDownload(describeError(outcome.error), false, outcome.error)
       reader.status = 'cancelled'
       reader.currentBlockIndex = undefined
@@ -483,6 +511,10 @@ export class TelegramTransfer implements Transfer {
 
       const gained = advanceBlock(block, networkId, nextOffset - block.rangeStart)
       if (gained > 0) {
+        // Bytes are flowing again: earlier failures on this reader, and readers lost
+        // before them, no longer count toward giving up.
+        self.failures = 0
+        this.deadReaders = 0
         state.bytesDownloaded += gained
         reader.bytesDownloaded += gained
         meters.add(reader.id, networkId, gained)
@@ -532,20 +564,19 @@ export class TelegramTransfer implements Transfer {
     if (error instanceof TelegramFileError) {
       if (error.kind === 'rate') {
         const waitMs = (error.waitSeconds ?? 1) * 1000
-        if (waitMs > RATE_WAIT_MAX_MS) return { type: 'give-up', error }
+        if (waitMs > RATE_WAIT_MAX_MS) return { type: 'give-up', error, fatal: true }
         this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + waitMs)
         return { type: 'retry', waitMs }
       }
       if (error.kind === 'auth' || error.kind === 'missing') {
-        return { type: 'give-up', error }
+        return { type: 'give-up', error, fatal: true }
       }
     }
     // A connection or server failure: back off and take the block again. Progress made resets
     // the count, as the HTTP transfer's does.
     self.failures += 1
     if (self.failures > MAX_RETRIES) return { type: 'give-up', error }
-    const exact = Math.min(RETRY_BASE_MS * 2 ** (self.failures - 1), RETRY_MAX_MS)
-    return { type: 'retry', waitMs: exact * (0.8 + 0.4 * Math.random()) }
+    return { type: 'retry', waitMs: telegramRetryWaitMs(self.failures) }
   }
 
   private write(offset: number, buffer: Buffer): Promise<void> {
@@ -564,4 +595,12 @@ export class TelegramTransfer implements Transfer {
  * it to the end, and the size is known once the last chunk lands. */
 export function photoDownload(request: StartTelegramDownloadRequest): boolean {
   return request.mediaType === 'photo'
+}
+
+/** How long a reader waits before taking a block again after `failures` failures in a
+ * row: doubling from a second, capped, with jitter so readers that fell together don't
+ * all reconnect in the same instant. */
+export function telegramRetryWaitMs(failures: number): number {
+  const exact = Math.min(RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS)
+  return exact * (0.8 + 0.4 * Math.random())
 }

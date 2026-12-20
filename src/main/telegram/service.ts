@@ -225,15 +225,22 @@ function describeError(error: unknown): string {
 /** Runs `promise` against `signal`: rejects as soon as the signal aborts, even though the
  * request underneath keeps going (its answer is then discarded). */
 function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  const aborted = (): TelegramFileError =>
+    signal.reason?.name === 'TimeoutError'
+      ? new TelegramFileError(
+          'network',
+          'The connection to Telegram timed out — it will be rebuilt and the download retried.'
+        )
+      : new TelegramFileError('other', 'Aborted')
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
-      reject(new TelegramFileError('other', 'Aborted'))
+      reject(aborted())
       void promise.catch(() => {})
       return
     }
     const onAbort = (): void => {
       signal.removeEventListener('abort', onAbort)
-      reject(new TelegramFileError('other', 'Aborted'))
+      reject(aborted())
     }
     signal.addEventListener('abort', onAbort, { once: true })
     promise.then(
@@ -282,7 +289,9 @@ function asFileError(error: unknown): TelegramFileError {
     )
   }
   if (
-    /TIMEOUT|TIMEOUT_NOT_ENOUGHT| disconnect|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE/.test(code)
+    /TIMEOUT|TIMEOUT_NOT_ENOUGHT| disconnect|NetSocket was closed|Connection closed|socket hang up|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND/.test(
+      code
+    )
   ) {
     return new TelegramFileError('network', 'The connection to Telegram dropped.', undefined, error)
   }
@@ -776,6 +785,21 @@ export class TelegramService implements TelegramServiceApi {
 
   /** The signed-in client, connecting if this is the first use this launch. */
   private async ready(): Promise<TelegramClient> {
+    if (this.client && this.client.connected === false) {
+      // The main connection dropped and GramJS didn't bring it back: requests over it
+      // hang instead of failing, which used to stall every download at zero until the
+      // app was restarted. Reconnect it, and if that fails rebuild the client from the
+      // same session — what relaunching the app did, without the relaunch.
+      const client = this.client
+      try {
+        await raceSignal(client.connect(), AbortSignal.timeout(15_000))
+      } catch {
+        const session = (client.session as StringSession).save()
+        this.client = undefined
+        await client.disconnect().catch(() => {})
+        await this.openWithSession(session)
+      }
+    }
     if (!this.client) {
       const stored = await loadStore()
       const session = stored.session ? (unseal(stored.session) ?? '') : ''
@@ -910,10 +934,17 @@ export class TelegramService implements TelegramServiceApi {
     const authLoss = (): Promise<void> => this.authLoss()
     const client = await this.ready()
     let located: LocatedMedia | null = null
+    let locating: Promise<LocatedMedia> | undefined
     const locateNow = async (): Promise<LocatedMedia> => {
+      // Readers arriving together share one lookup, and a lookup over a dead main
+      // connection times out instead of holding every reader at zero forever.
+      locating ??= raceSignal(this.locate(messageId), AbortSignal.timeout(30_000)).finally(() => {
+        locating = undefined
+      })
       try {
-        return await this.locate(messageId)
+        return await locating
       } catch (error) {
+        if (error instanceof TelegramFileError) throw error
         throw new TelegramFileError('missing', describeError(error), undefined, error)
       }
     }
@@ -959,7 +990,9 @@ export class TelegramService implements TelegramServiceApi {
         if (!entry || candidate.load < entry.load) entry = candidate
       }
       if (!entry || (entry.load >= 1 && pool.length < FILE_SENDER_POOL)) {
-        const created = await this.createSender(located!.dcId, interfaceId)
+        // Building a connection is bounded by the same guard as the request: over a dead
+        // main connection it used to hang here, outside any timeout, at zero speed.
+        const created = await raceSignal(this.createSender(located!.dcId, interfaceId), guard)
         entry = { sender: created.sender, owned: created.owned, load: 0 }
         pool.push(entry)
       }
@@ -982,9 +1015,17 @@ export class TelegramService implements TelegramServiceApi {
         }
         return result.bytes
       } catch (error) {
-        // A connection that hung until the guard's timeout is dropped: the next acquire
-        // builds a fresh one. (The reader's own abort leaves it be — the run is ending.)
-        if (guard.reason?.name === 'TimeoutError') {
+        // A connection that timed out or dropped is dropped from the pool: the next
+        // acquire builds a fresh one instead of retrying over the same dead socket
+        // until the reader gives up. (The reader's own abort leaves it be — the run
+        // is ending.)
+        const dropped =
+          guard.reason?.name === 'TimeoutError' ||
+          (error instanceof TelegramFileError && error.kind === 'network') ||
+          /NetSocket was closed|Connection closed|socket hang up|ECONNRESET|EPIPE/.test(
+            describeError(error)
+          )
+        if (dropped && (!guard.aborted || guard.reason?.name === 'TimeoutError')) {
           const at = pool.indexOf(entry)
           if (at >= 0) pool.splice(at, 1)
           if (entry.owned) void entry.sender.disconnect().catch(() => {})

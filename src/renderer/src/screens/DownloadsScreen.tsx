@@ -1,5 +1,5 @@
 import type { DownloadState, FinishedDownload } from '@shared/types'
-import { ChevronRight, Plus, Search, Send, X } from 'lucide-react'
+import { ChevronRight, Pause, Play, Plus, Search, Send, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DownloadContextMenu } from '../components/DownloadContextMenu'
@@ -215,6 +215,13 @@ export function DownloadsScreen(): React.JSX.Element {
     openSettings(null, true)
   }
 
+  // The whole queue in one click: pause everything going or waiting (progress is kept,
+  // each resumes from where it stopped), or resume everything paused.
+  const pausable = downloads.filter(
+    (download) => download.status === 'downloading' || download.status === 'queued'
+  )
+  const resumable = downloads.filter((download) => download.status === 'paused')
+
   return (
     <div className="flex h-full flex-col bg-background">
       {chosen.length === 0 ? (
@@ -278,6 +285,32 @@ export function DownloadsScreen(): React.JSX.Element {
               </InputGroupAddon>
             </InputGroup>
           </div>
+          {pausable.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void perform('pause', pausable)}
+              aria-label="Pause all"
+              className="px-2.5"
+            >
+              <Pause className="size-3.5" />
+              <span className="hidden lg:inline">Pause all</span>
+            </Button>
+          )}
+          {resumable.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void perform('resume', resumable)}
+              aria-label="Resume all"
+              className="px-2.5"
+            >
+              <Play className="size-3.5" />
+              <span className="hidden lg:inline">Resume all</span>
+            </Button>
+          )}
           <ScheduleIndicator onClick={openSchedule} />
           <NetworksMenu
             onOpenLimits={(page) => {
