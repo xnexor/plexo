@@ -4,6 +4,7 @@ import {
   enabledNetworkIds,
   hasSavedNetworkSelection,
   isNetworkEnabled,
+  isNetworkExplicitlyEnabled,
   networkSelectionChanged,
   withNetworkSelection
 } from '../src/shared/networkPreferences'
@@ -14,6 +15,10 @@ test.describe('network selection @smoke', () => {
     expect(hasSavedNetworkSelection({})).toBe(false)
     expect(isNetworkEnabled({}, 'singbox_tun')).toBe(true)
     expect(enabledNetworkIds({}, ['a', 'b'])).toEqual(['a', 'b'])
+    // But a network turning up mid-download joins only if explicitly left on.
+    expect(isNetworkExplicitlyEnabled({}, 'b')).toBe(false)
+    expect(isNetworkExplicitlyEnabled({ b: { off: false } }, 'b')).toBe(true)
+    expect(isNetworkExplicitlyEnabled({ b: { off: true } }, 'b')).toBe(false)
   })
 
   test('settings from before explicit selections keep behaving as they did', () => {

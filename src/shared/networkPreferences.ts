@@ -37,6 +37,14 @@ export function isNetworkEnabled(preferences: NetworkPreferences, id: string): b
   return !hasSavedNetworkSelection(preferences)
 }
 
+/** Whether the saved selection explicitly left this network on. A network that turns up
+ * mid-download joins it only then: with no saved selection every network may be used by a
+ * download started now (see isNetworkEnabled), but one appearing during a download starts
+ * off for the user to switch on, rather than joining unnoticed. */
+export function isNetworkExplicitlyEnabled(preferences: NetworkPreferences, id: string): boolean {
+  return preferences[id]?.off === false
+}
+
 /** The ids downloads may use, of the networks currently present. */
 export function enabledNetworkIds(preferences: NetworkPreferences, ids: string[]): string[] {
   return ids.filter((id) => isNetworkEnabled(preferences, id))

@@ -48,6 +48,7 @@ import { mergeTrackers, normalizeTrackerUrl } from '../../shared/torrentTrackers
 import {
   applyNetworkSelection,
   isNetworkEnabled,
+  isNetworkExplicitlyEnabled,
   networkSelectionChanged
 } from '../../shared/networkPreferences'
 import {
@@ -2642,7 +2643,8 @@ export class DownloadManager {
       }
       for (const iface of present) {
         if (!state.networks.some((network) => network.id === iface.id)) {
-          const enabled = isNetworkEnabled(this.networkPreferences, iface.id)
+          // Turning up mid-download: joins only if Settings explicitly left it on.
+          const enabled = isNetworkExplicitlyEnabled(this.networkPreferences, iface.id)
           if (state.kind === 'http' || state.kind === 'nzb') {
             state.networks.push(newHttpNetwork(iface, enabled))
           } else if (state.kind === 'telegram') {
