@@ -40,7 +40,17 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   dead main client is reconnected (or rebuilt from the same session) instead
   of hanging every download at zero, a reader that still gives up is replaced
   while the others carry on, and the real failure reason is shown instead of
-  a bare "Aborted". Restarting the app is no longer the fix.
+  a bare "Aborted". Restarting the app is no longer the fix. A stall watchdog covers
+  the waits no error reaches — a source still opening, a reference refresh, a disk
+  write, the one reader holding the last block: 45 s with no byte written (paused,
+  all-networks-off and rate-limit waits don't count) retires the readers, drops the
+  connections and starts a fresh pool with every block's progress kept, backing off
+  between fruitless rebuilds and failing resumable after six instead of looping.
+- **Completion notification click.** The toast is retained until clicked or closed
+  (an unretained Electron Notification can be collected while still on screen, losing
+  its click handler), carries the finished file's path itself, and reveals the file
+  selected in Explorer; if the file moved, its folder opens and a second toast says
+  so instead of the click doing nothing.
 - **Pause all / Resume all.** One click in the downloads header pauses the
   whole queue (progress kept) or resumes everything paused.
 - **Networks in Settings.** _Settings → All downloads → Networks_ lists every
