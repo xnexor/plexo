@@ -43,6 +43,14 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   a bare "Aborted". Restarting the app is no longer the fix.
 - **Pause all / Resume all.** One click in the downloads header pauses the
   whole queue (progress kept) or resumes everything paused.
+- **Networks in Settings.** _Settings → All downloads → Networks_ lists every
+  network with an on/off switch (each network's own page has the same switch),
+  sharing the one saved selection with _New download_ and applying to Telegram
+  downloads too. A network the saved selection never covered — a new adapter,
+  or one Windows renumbered, like the Huawei modem going from Ethernet 7 to
+  Ethernet 6 — starts off until turned on there, instead of joining downloads
+  unnoticed; with no saved selection yet, everything starts on. All networks
+  off is said plainly and nothing starts.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

@@ -211,7 +211,9 @@ function sanitizeNetworkPreferences(parsed: unknown): NetworkPreferences {
     if (typeof value.colorId === 'string') preference.colorId = value.colorId
     const proxy = sanitizeProxyConfig(value.proxy)
     if (proxy) preference.proxy = proxy
-    if (value.off === true) preference.off = true
+    // Both ways: `off: false` is how a saved selection records a network left on, which is
+    // what makes a later, unknown network start off (see shared/networkPreferences).
+    if (typeof value.off === 'boolean') preference.off = value.off
     preference.speedLimit = byteCount(value.speedLimit)
     preference.dataLimit = byteCount(value.dataLimit)
     if (

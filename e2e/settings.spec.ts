@@ -259,7 +259,7 @@ test.describe('pinned default download location & settings preferences', () => {
     await dialog.getByRole('button', { name: 'Download' }).click()
 
     // Wait for the download to start and pause it
-    const pauseBtn = plexo.page.getByRole('button', { name: 'Pause' })
+    const pauseBtn = plexo.page.getByRole('button', { name: 'Pause', exact: true })
     await expect(pauseBtn).toBeVisible()
     await pauseBtn.click()
     await plexo.waitForHttpStatus('paused')
@@ -269,7 +269,7 @@ test.describe('pinned default download location & settings preferences', () => {
     await plexo.relaunch()
 
     // Resume the download
-    const resumeBtn = plexo.page.getByRole('button', { name: 'Resume' })
+    const resumeBtn = plexo.page.getByRole('button', { name: 'Resume test.bin' })
     await expect(resumeBtn).toBeVisible()
     await resumeBtn.click()
     await plexo.waitForHttpStatus('completed')

@@ -532,8 +532,10 @@ export interface NetworkPreference {
   colorId?: string
   /** Optional per-interface proxy configuration. */
   proxy?: ProxyConfig
-  /** Left out of the last download started, so New download starts without it too (it remembers
-   * the last pick, like the folder). A click there puts it back. */
+  /** Whether downloads may use this network, as picked in Settings or New download (the two
+   * share the one selection). Saved explicitly both ways for every network a pick covered;
+   * a network with no `off` at all is one the pick never saw — new, or renumbered by the
+   * OS — and starts off once a selection has been saved (see shared/networkPreferences). */
   off?: boolean
   /** Bytes a second all downloads together may take over it. */
   speedLimit?: number

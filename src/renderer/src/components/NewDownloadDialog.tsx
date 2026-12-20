@@ -1,3 +1,4 @@
+import { isNetworkEnabled } from '@shared/networkPreferences'
 import type { ProbeResult, UsenetServer } from '@shared/types'
 import { cn } from 'cn'
 import {
@@ -143,13 +144,21 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   } | null>(null)
 
   const [probe, setProbe] = useState<ProbeState>({ status: 'idle' })
-  // Tracks deselections rather than selections, so a newly-detected interface starts selected.
-  // Starts from the last download's pick: the networks it left out are saved as `off`.
-  const [deselectedInterfaceIds, setDeselectedInterfaceIds] = useState<string[]>(() =>
-    Object.entries(useAppStore.getState().networkPreferences)
-      .filter(([, preference]) => preference.off)
-      .map(([id]) => id)
-  )
+  // Tracks deselections rather than selections. Starts from the saved selection (Settings
+  // and this dialog share it): a network it never covered — new, or renumbered by the OS —
+  // starts deselected once a selection has been saved, so it can't join unnoticed.
+  const [deselectedInterfaceIds, setDeselectedInterfaceIds] = useState<string[]>(() => {
+    const { networkPreferences: preferences, interfaces: present } = useAppStore.getState()
+    const deselected = new Set(
+      Object.entries(preferences)
+        .filter(([, preference]) => preference.off)
+        .map(([id]) => id)
+    )
+    for (const iface of present) {
+      if (!isNetworkEnabled(preferences, iface.id)) deselected.add(iface.id)
+    }
+    return [...deselected]
+  })
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
   const [fileNameOverride, setFileNameOverride] = useState<string | null>(null)
@@ -443,7 +452,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
       for (const id of availableIds) {
         const off = !selectedInterfaceIds.includes(id)
         if (off !== Boolean(networkPreferences[id]?.off)) {
-          setNetworkPreference(id, { off: off || undefined })
+          setNetworkPreference(id, { off })
         }
       }
       setBatchResult({ added, total: linksToAdd.length, failures })
@@ -498,7 +507,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
         for (const id of availableIds) {
           const off = !selectedInterfaceIds.includes(id)
           if (off !== Boolean(networkPreferences[id]?.off)) {
-            setNetworkPreference(id, { off: off || undefined })
+            setNetworkPreference(id, { off })
           }
         }
       }
@@ -943,6 +952,15 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           </div>
         )}
 
+        {interfaces.length > 0 && pickedIds.length === 0 && usedUpPick.length === 0 && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-danger)]"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            All networks are off — turn one on above, or in Settings, to download.
+          </div>
+        )}
         {subnetConflict && (
           <div className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-usb-text)]">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

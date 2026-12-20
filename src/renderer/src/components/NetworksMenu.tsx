@@ -1,3 +1,4 @@
+import { isNetworkEnabled } from '@shared/networkPreferences'
 import { ChevronDown, ChevronRight, CircleOff } from 'lucide-react'
 import { useState } from 'react'
 import { useNetworkUsage } from '../hooks/useNetworks'
@@ -11,8 +12,9 @@ import { Button } from './ui/button'
 import { TruncatedText } from './TruncatedText'
 
 /** Every network the computer has, one row each: on the left what it is (its name, the system's
- * name for it, the limits set on it), on the right what it's doing (its speed). Which
- * networks a download uses is picked in New download, which remembers the last pick. */
+ * name for it, the limits set on it), on the right what it's doing (its speed, or Off).
+ * Which networks downloads may use is picked in Settings, or in New download — the two
+ * share the one saved selection. */
 export function NetworksMenu({
   onOpenLimits
 }: {
@@ -37,7 +39,7 @@ export function NetworksMenu({
     }
   }
   const total = [...speeds.values()].reduce((sum, speed) => sum + speed, 0)
-  const enabledCount = interfaces.filter((iface) => !preferences[iface.id]?.off).length
+  const enabledCount = interfaces.filter((iface) => isNetworkEnabled(preferences, iface.id)).length
   const networkLabel =
     interfaces.length === 0
       ? 'No network'
@@ -96,6 +98,7 @@ export function NetworksMenu({
           const dataLimit = preference?.dataLimit
           const reached = dataLimit !== undefined && used >= dataLimit
           const speed = speeds.get(iface.id) ?? 0
+          const enabled = isNetworkEnabled(preferences, iface.id)
           const lineClass =
             'col-start-2 col-span-2 truncate font-mono text-[11px] text-muted-foreground'
           return (
@@ -105,7 +108,10 @@ export function NetworksMenu({
               // the pencil and the badge sit above it and do their own thing.
               className="group relative grid grid-cols-[8px_minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1 border-b-[0.5px] border-border px-4 py-3 hover:bg-muted"
             >
-              <span className="size-2 rounded-full" style={{ background: visual.solid }} />
+              <span
+                className="size-2 rounded-full"
+                style={{ background: visual.solid, opacity: enabled ? 1 : 0.35 }}
+              />
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[13.5px] font-medium">{visual.name}</span>
                 <span className="relative z-10 flex">
@@ -132,7 +138,7 @@ export function NetworksMenu({
                       : undefined
                 }
               >
-                {reached ? 'Paused' : speed > 0 ? formatSpeed(speed) : 'Idle'}
+                {!enabled ? 'Off' : reached ? 'Paused' : speed > 0 ? formatSpeed(speed) : 'Idle'}
               </div>
               <button
                 type="button"
@@ -180,7 +186,7 @@ export function NetworksMenu({
             onOpenLimits(null)
           }}
         >
-          Speed &amp; data limits
+          Settings — networks &amp; limits
         </button>
       </PopoverContent>
     </Popover>

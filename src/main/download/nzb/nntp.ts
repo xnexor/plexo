@@ -1,4 +1,5 @@
 import type { Socket } from 'node:net'
+import { isNetworkEnabled } from '../../../shared/networkPreferences'
 import type { NetworkInterfaceInfo, NetworkPreferences } from '../../../shared/types'
 import {
   asConnectionError,
@@ -311,11 +312,13 @@ export async function testUsenetServer(
   preferences: NetworkPreferences
 ): Promise<void> {
   const { host, port } = server
-  // The New download dialog starts with every network but the ones left out of the last
-  // download. If it left every one out, the next download has one turned back on: the first.
-  const chosen = available.filter((iface) => !preferences[iface.id]?.off)
-  const candidates = chosen.length > 0 ? chosen : available
-  if (candidates.length === 0) throw new Error('No network is connected.')
+  // The saved selection (Settings and New download share it) says which networks a
+  // download may use; a network it never covered starts off once a selection is saved.
+  const candidates = available.filter((iface) => isNetworkEnabled(preferences, iface.id))
+  if (available.length === 0) throw new Error('No network is connected.')
+  if (candidates.length === 0) {
+    throw new Error('All networks are off — turn one on in Settings.')
+  }
   const timeoutMs = Math.min(testKnobs.connectTimeoutMs, testKnobs.stallTimeoutMs)
   // Nothing aborts a test: every step has its own deadline, as a download's do.
   const signal = new AbortController().signal

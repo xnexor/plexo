@@ -1,4 +1,9 @@
 import { DEFAULT_DOWNLOAD_SCHEDULE, scheduleTime, validSchedule } from '@shared/downloadSchedule'
+import {
+  enabledNetworkIds,
+  isNetworkEnabled,
+  withNetworkSelection
+} from '@shared/networkPreferences'
 import { PrivacyPage } from './ReportingPreference'
 import { UpdatesPage } from './UpdateIndicator'
 import { ScheduleFields } from './ScheduleFields'
@@ -237,12 +242,20 @@ function LimitChoice({
 function GeneralPage({
   running,
   draft,
-  change
+  change,
+  changeNetwork
 }: {
   running: number
   draft: Draft
   change: (patch: Partial<Draft>) => void
+  changeNetwork: (id: string, patch: NetworkPreference) => void
 }): React.JSX.Element {
+  const interfaces = useAppStore((store) => store.interfaces)
+  const networkVisual = useNetworkVisuals()
+  const enabledIds = enabledNetworkIds(
+    draft.networkPreferences,
+    interfaces.map((iface) => iface.id)
+  )
   const { t } = useTranslation()
   const homeDir = useAppStore((store) => store.homeDir)
   const downloadsDir = useAppStore((store) => store.downloadsDir)
@@ -337,6 +350,56 @@ function GeneralPage({
             </Button>
           )}
         </div>
+      </section>
+
+      <section className={sectionClass}>
+        <h4 className={headingClass}>Networks</h4>
+        <p className={hintClass}>
+          Which networks downloads may use, Telegram downloads included. The same selection New
+          download starts from; a network that appears later starts off until you turn it on here.
+        </p>
+        {interfaces.length === 0 ? (
+          <p className={hintClass}>No networks connected.</p>
+        ) : (
+          <div className="flex flex-col">
+            {interfaces.map((iface) => {
+              const visual = networkVisual(iface.id, iface.kind, iface.displayName)
+              const enabled = enabledIds.includes(iface.id)
+              return (
+                <div
+                  key={iface.id}
+                  className="flex items-center gap-3 border-b-[0.5px] border-border py-2 last:border-b-0"
+                >
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ background: visual.solid, opacity: enabled ? 1 : 0.35 }}
+                  />
+                  <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
+                    {visual.name}
+                    {visual.name !== iface.displayName && (
+                      <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">
+                        {iface.displayName}
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-mono text-[11.5px] text-muted-foreground">
+                    {enabled ? 'On' : 'Off'}
+                  </span>
+                  <Switch
+                    checked={enabled}
+                    aria-label={`Use ${visual.name} for downloads`}
+                    onCheckedChange={(on) => changeNetwork(iface.id, { off: !on })}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {interfaces.length > 0 && enabledIds.length === 0 && (
+          <p role="alert" className="text-[12.5px] leading-snug text-[var(--color-danger)]">
+            All networks are off — downloads won’t start until you turn one on.
+          </p>
+        )}
       </section>
 
       <section className={sectionClass}>
@@ -508,6 +571,7 @@ function NetworkPage({
   used,
   onUsageReset,
   preference,
+  enabled,
   change
 }: {
   id: string
@@ -515,6 +579,8 @@ function NetworkPage({
   used: number
   onUsageReset: () => void
   preference: NetworkPreference | undefined
+  /** Whether downloads may use it, as the Networks list on All downloads shows it. */
+  enabled: boolean
   change: (patch: NetworkPreference) => void
 }): React.JSX.Element {
   const dataLimit = preference?.dataLimit
@@ -551,6 +617,24 @@ function NetworkPage({
           {formatBytes(used)} used by Plexo {dataUsageLabel(period)}
         </div>
       </div>
+
+      <section className={sectionClass}>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h4 className={headingClass}>Use for downloads</h4>
+            <p className={hintClass}>
+              {enabled
+                ? `Downloads may use ${name}.`
+                : `Downloads leave ${name} alone until you turn it on.`}
+            </p>
+          </div>
+          <Switch
+            checked={enabled}
+            aria-label={`Use ${name} for downloads`}
+            onCheckedChange={(on) => change({ off: !on })}
+          />
+        </div>
+      </section>
 
       <section className={sectionClass}>
         <h4 className={headingClass}>Speed</h4>
@@ -1016,7 +1100,17 @@ function LimitsEditor({
     if (draft.openAtLogin !== store.openAtLogin) patch.openAtLogin = draft.openAtLogin
     if (draft.startMinimized !== store.startMinimized) patch.startMinimized = draft.startMinimized
     if (draft.language !== store.language) patch.language = draft.language
-    for (const [id, preference] of Object.entries(draft.networkPreferences)) {
+    // Saving records the network selection explicitly for every network now present, so a
+    // network that appears or is renumbered later starts off instead of joining unnoticed.
+    const selection = withNetworkSelection(
+      draft.networkPreferences,
+      interfaces.map((iface) => iface.id),
+      enabledNetworkIds(
+        draft.networkPreferences,
+        interfaces.map((iface) => iface.id)
+      )
+    )
+    for (const [id, preference] of Object.entries(selection)) {
       if (preference !== store.networkPreferences[id]) {
         patch.networkPreferences ??= { ...store.networkPreferences }
         patch.networkPreferences[id] = preference
@@ -1111,11 +1205,10 @@ function LimitsEditor({
           <div className={navLabelClass}>Networks</div>
           {interfaces.map((iface) => {
             const visual = networkVisual(iface.id, iface.kind, iface.displayName)
-            const detail = describeLimits(
-              preferences[iface.id],
-              usage[iface.id] ?? 0,
-              formatSpeedLimit
-            )
+            const detail = [
+              ...(isNetworkEnabled(preferences, iface.id) ? [] : ['Off']),
+              ...describeLimits(preferences[iface.id], usage[iface.id] ?? 0, formatSpeedLimit)
+            ]
             return navItem(
               iface.id,
               visual.solid,
@@ -1145,10 +1238,16 @@ function LimitsEditor({
               used={usage[shown.id] ?? 0}
               onUsageReset={() => setUsageRevision((value) => value + 1)}
               preference={preferences[shown.id]}
+              enabled={isNetworkEnabled(preferences, shown.id)}
               change={(patch) => changeNetwork(shown.id, patch)}
             />
           ) : (
-            <GeneralPage running={running} draft={draft} change={change} />
+            <GeneralPage
+              running={running}
+              draft={draft}
+              change={change}
+              changeNetwork={changeNetwork}
+            />
           )}
         </fieldset>
       </div>

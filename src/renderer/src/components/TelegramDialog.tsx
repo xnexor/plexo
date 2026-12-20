@@ -1,3 +1,4 @@
+import { enabledNetworkIds } from '@shared/networkPreferences'
 import type { TelegramAuthState, TelegramMediaItem, TelegramMediaType } from '@shared/types'
 import { cn } from 'cn'
 import {
@@ -447,10 +448,18 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const downloadSelected = (): void => {
     if (selected.size === 0) return
     setStarting(true)
-    // Honour the networks left off in the last download pick, like New download does;
-    // Telegram downloads used to silently re-enable every detected interface.
-    const enabled = interfaces.filter((iface) => !networkPreferences[iface.id]?.off)
-    const interfaceIds = (enabled.length > 0 ? enabled : interfaces).map((iface) => iface.id)
+    // Honour the saved network selection (Settings and New download share it), like New
+    // download does; Telegram downloads used to silently re-enable every detected
+    // interface. All off means none start — never a silent fall back to every network.
+    const interfaceIds = enabledNetworkIds(
+      networkPreferences,
+      interfaces.map((iface) => iface.id)
+    )
+    if (interfaceIds.length === 0) {
+      setStarting(false)
+      setError('All networks are off — turn one on in Settings to download.')
+      return
+    }
     const picks = visibleItems.filter((item) => selected.has(item.messageId))
     for (const item of picks) {
       window.plexo
@@ -482,6 +491,12 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
 
   const picked = visibleItems.filter((item) => selected.has(item.messageId))
   const pickedBytes = picked.reduce((sum, item) => sum + item.totalBytes, 0)
+  const noNetworks =
+    interfaces.length > 0 &&
+    enabledNetworkIds(
+      networkPreferences,
+      interfaces.map((iface) => iface.id)
+    ).length === 0
   const allSelected = visibleItems.length > 0 && picked.length === visibleItems.length
   const toggleAll = (on: boolean): void =>
     setSelected((previous) => {
@@ -596,8 +611,17 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           <FolderOpen data-icon="inline-start" />
           {destinationDir.split(/[\\/]/).pop() || destinationDir}
         </Button>
+        {noNetworks && (
+          <span role="alert" className="text-[12px] text-[var(--color-danger)]">
+            All networks are off — turn one on in Settings.
+          </span>
+        )}
         <div className="flex-1" />
-        <Button type="button" disabled={starting || picked.length === 0} onClick={downloadSelected}>
+        <Button
+          type="button"
+          disabled={starting || picked.length === 0 || noNetworks}
+          onClick={downloadSelected}
+        >
           <Send data-icon="inline-start" />
           {picked.length === 0
             ? 'Download'
