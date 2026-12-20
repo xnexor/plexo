@@ -9,6 +9,11 @@ import { UpdatesPage } from './UpdateIndicator'
 import { ScheduleFields } from './ScheduleFields'
 import { DATA_LIMIT_PERIODS, dataUsageLabel, nextDataReset } from '@shared/dataLimits'
 import {
+  DEFAULT_TELEGRAM_READER_COUNT,
+  TELEGRAM_READER_COUNTS,
+  type TelegramReaderCount
+} from '@shared/telegramReaders'
+import {
   DEFAULT_SLOW_MODE_SPEED,
   DOWNLOADS_AT_ONCE,
   type AppSettings,
@@ -60,6 +65,7 @@ type Draft = Pick<
   | 'slowMode'
   | 'slowModeSpeed'
   | 'downloadsAtOnce'
+  | 'telegramReaderCount'
   | 'networkPreferences'
   | 'downloadSchedule'
   | 'defaultDestinationDir'
@@ -75,6 +81,7 @@ const GENERAL_DEFAULTS = {
   slowMode: false,
   slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
   downloadsAtOnce: DOWNLOADS_AT_ONCE.default,
+  telegramReaderCount: DEFAULT_TELEGRAM_READER_COUNT,
   defaultDestinationDir: undefined
 } satisfies Partial<Draft>
 
@@ -289,6 +296,7 @@ function GeneralPage({
     slowMode,
     slowModeSpeed,
     downloadsAtOnce,
+    telegramReaderCount,
     openAtLogin,
     startMinimized,
     language
@@ -466,6 +474,31 @@ function GeneralPage({
           at the same time
         </div>
       </section>
+      <section className={sectionClass}>
+        <h4 className={headingClass}>Telegram connections per download</h4>
+        <p className={hintClass}>
+          More connections may download faster, but Telegram may cap the speed of an account —
+          especially a non-Premium one. If 12 or 16 is no faster, go back to 8.
+        </p>
+        <ToggleGroup
+          value={[String(telegramReaderCount)]}
+          onValueChange={(values) => {
+            const next = Number(values[0]) as TelegramReaderCount
+            if (TELEGRAM_READER_COUNTS.includes(next)) change({ telegramReaderCount: next })
+          }}
+          aria-label="Telegram connections per download"
+          variant="pill"
+          size="sm"
+          spacing={1}
+          className="w-fit"
+        >
+          {TELEGRAM_READER_COUNTS.map((count) => (
+            <ToggleGroupItem key={count} value={String(count)} aria-label={`${count} connections`}>
+              {count}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </section>
       <ScheduleFields
         schedule={draft.downloadSchedule ?? DEFAULT_DOWNLOAD_SCHEDULE}
         onChange={(downloadSchedule) => change({ downloadSchedule })}
@@ -549,8 +582,8 @@ function GeneralPage({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset all downloads to defaults?</AlertDialogTitle>
             <AlertDialogDescription>
-              This resets total speed, slow mode, downloads at once, default download folder and the
-              download schedule. Network limits stay unchanged.
+              This resets total speed, slow mode, downloads at once, Telegram connections, default
+              download folder and the download schedule. Network limits stay unchanged.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1037,6 +1070,7 @@ function LimitsEditor({
       slowMode,
       slowModeSpeed,
       downloadsAtOnce,
+      telegramReaderCount,
       networkPreferences,
       downloadSchedule,
       defaultDestinationDir,
@@ -1049,6 +1083,7 @@ function LimitsEditor({
       slowMode,
       slowModeSpeed,
       downloadsAtOnce,
+      telegramReaderCount,
       networkPreferences,
       downloadSchedule,
       defaultDestinationDir,
@@ -1091,6 +1126,8 @@ function LimitsEditor({
     if (draft.slowModeSpeed !== store.slowModeSpeed) patch.slowModeSpeed = draft.slowModeSpeed
     if (draft.downloadsAtOnce !== store.downloadsAtOnce)
       patch.downloadsAtOnce = draft.downloadsAtOnce
+    if (draft.telegramReaderCount !== store.telegramReaderCount)
+      patch.telegramReaderCount = draft.telegramReaderCount
     if (draft.downloadSchedule !== store.downloadSchedule)
       patch.downloadSchedule = draft.downloadSchedule
     if (draft.defaultDestinationDir !== store.defaultDestinationDir) {

@@ -45,6 +45,15 @@ import {
   type TorrentTrackersResult
 } from '../../shared/types'
 import { mergeTrackers, normalizeTrackerUrl } from '../../shared/torrentTrackers'
+import {
+  applyNetworkSelection,
+  isNetworkEnabled,
+  networkSelectionChanged
+} from '../../shared/networkPreferences'
+import {
+  DEFAULT_TELEGRAM_READER_COUNT,
+  type TelegramReaderCount
+} from '../../shared/telegramReaders'
 import { Limits } from '../network/limits'
 import { tMain } from '../i18n'
 import { loadSettings } from '../settings'
@@ -454,6 +463,8 @@ export class DownloadManager {
   /** Each network's addresses as last seen, by id: what tells a network that has changed. */
   private seenAddresses = new Map<string, string[]>()
   private networkPreferences: NetworkPreferences = {}
+  /** Telegram connections per download, as picked in Settings. */
+  private telegramReaderCount: TelegramReaderCount = DEFAULT_TELEGRAM_READER_COUNT
   /** The powerSaveBlocker keeping the computer awake while a download runs (see keepAwake). */
   private awakeBlocker: number | null = null
   /** How many downloads may run at once; the rest wait, queued (see pump). */
@@ -498,7 +509,9 @@ export class DownloadManager {
 
   private async configureSettings(settings: AppSettings): Promise<void> {
     const previousPreferences = this.networkPreferences
+    const previousReaderCount = this.telegramReaderCount
     this.networkPreferences = settings.networkPreferences ?? {}
+    this.telegramReaderCount = settings.telegramReaderCount ?? DEFAULT_TELEGRAM_READER_COUNT
     this.downloadSchedule = settings.downloadSchedule
     this.scheduleLoaded = true
     const enrollmentChanged: DownloadRuntime[] = []
@@ -541,6 +554,71 @@ export class DownloadManager {
             (id) => changedProxies.has(id),
             (id) => changedProxies.has(id)
           )
+        }
+      }
+    }
+
+    // The Settings network selection is the truth for every download, not only new ones:
+    // switching a network off there takes it off existing active and paused downloads
+    // too (their chunk history stays), and switching one on makes it available again.
+    if (networkSelectionChanged(previousPreferences, this.networkPreferences)) {
+      const switchedOff = new Set<string>()
+      const ids = new Set([
+        ...Object.keys(previousPreferences),
+        ...Object.keys(this.networkPreferences),
+        ...[...this.runtimes.values()].flatMap((runtime) =>
+          runtime.state.networks.map((network) => network.id)
+        )
+      ])
+      for (const id of ids) {
+        if (
+          isNetworkEnabled(previousPreferences, id) &&
+          !isNetworkEnabled(this.networkPreferences, id)
+        ) {
+          switchedOff.add(id)
+        }
+      }
+      const changed: DownloadRuntime[] = []
+      for (const runtime of this.runtimes.values()) {
+        const { status } = runtime.state
+        if (status !== 'downloading' && status !== 'paused' && status !== 'queued') continue
+        if (!applyNetworkSelection(runtime.state.networks, this.networkPreferences)) continue
+        changed.push(runtime)
+        const anyEnabled = runtime.state.networks.some((network) => network.enabled)
+        if (!anyEnabled) {
+          runtime.lastSwitchedOff = [...switchedOff][0] ?? runtime.lastSwitchedOff
+        }
+        if (status === 'downloading') {
+          // Readers/streams on a network just switched off stop now; replacements land
+          // on an enabled network through reconcile.
+          runtime.transfer.wake(
+            (id) => switchedOff.has(id),
+            (id) => switchedOff.has(id)
+          )
+          if (!anyEnabled) {
+            runtime.pausedForNoNetwork = true
+            await this.pause(runtime.state.id)
+            if (runtime.state.status !== 'paused') runtime.pausedForNoNetwork = undefined
+            continue
+          }
+          this.reconcile(runtime)
+        } else if (status === 'paused' && anyEnabled && runtime.pausedForNoNetwork) {
+          void this.resumeAfterVerifying(runtime, true)
+        } else {
+          this.reconcile(runtime)
+        }
+        this.pushUpdate(runtime)
+      }
+      await Promise.all(changed.map((runtime) => this.persistNow(runtime)))
+    }
+
+    // A new Telegram connection count applies to downloads already running: reconcile
+    // adds readers, or retires the extras, without touching their progress.
+    if (this.telegramReaderCount !== previousReaderCount) {
+      for (const runtime of this.runtimes.values()) {
+        if (runtime.kind === 'telegram' && runtime.state.status === 'downloading') {
+          this.reconcile(runtime)
+          this.scheduleUpdate(runtime)
         }
       }
     }
@@ -791,7 +869,8 @@ export class DownloadManager {
         this.failDownload(runtime, message, discard, cause),
       failNetwork: (network, cause) => this.failNetwork(runtime, network, cause),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy
+      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
+      telegramReaderCount: () => this.telegramReaderCount
     }
     const runtime: TelegramDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'telegram' as const,
@@ -1795,11 +1874,16 @@ export class DownloadManager {
     // last if it is still there, or else the first one present.
     if (!networks.some((network) => network.enabled)) {
       const present = (network: { id: string }): boolean => !!this.networks.find(network.id)
+      const allowed = (network: { id: string }): boolean =>
+        isNetworkEnabled(this.networkPreferences, network.id)
       const again =
-        networks.find((network) => network.id === runtime.lastSwitchedOff && present(network)) ??
-        networks.find(present) ??
-        networks.find((network) => network.id === runtime.lastSwitchedOff) ??
-        networks[0]
+        networks.find(
+          (network) =>
+            network.id === runtime.lastSwitchedOff && present(network) && allowed(network)
+        ) ??
+        networks.find((network) => present(network) && allowed(network)) ??
+        networks.find((network) => network.id === runtime.lastSwitchedOff && allowed(network)) ??
+        networks.find(allowed)
       if (again) again.enabled = true
     }
     // A network that had failed, or couldn't get through, gets another go.
@@ -2536,11 +2620,12 @@ export class DownloadManager {
       }
       for (const iface of present) {
         if (!state.networks.some((network) => network.id === iface.id)) {
+          const enabled = isNetworkEnabled(this.networkPreferences, iface.id)
           if (state.kind === 'http' || state.kind === 'nzb') {
-            state.networks.push(newHttpNetwork(iface, false))
+            state.networks.push(newHttpNetwork(iface, enabled))
           } else if (state.kind === 'telegram') {
-            state.networks.push(newTelegramNetwork(iface, false))
-          } else state.networks.push(newTorrentNetwork(iface, false))
+            state.networks.push(newTelegramNetwork(iface, enabled))
+          } else state.networks.push(newTorrentNetwork(iface, enabled))
         }
       }
     }

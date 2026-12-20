@@ -13,6 +13,7 @@ import type {
   PendingLink,
   ProxyConfig,
   SpeedUnit,
+  TelegramReaderCount,
   ThemeSource
 } from '@shared/types'
 import { create } from 'zustand'
@@ -56,6 +57,8 @@ interface AppStore {
   closeTelegram: () => void
   /** Persisted — how many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce: number
+  /** Persisted — Telegram connections per download: 8, 12 or 16. */
+  telegramReaderCount: TelegramReaderCount
   /** Persisted — the speed limits (see AppSettings). */
   speedLimit: number | undefined
   slowMode: boolean
@@ -171,6 +174,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   closeSettings: () => set({ settingsOpen: false }),
   setSettingsPage: (settingsPage) => set({ settingsPage }),
   downloadsAtOnce: initial.downloadsAtOnce,
+  telegramReaderCount: initial.telegramReaderCount,
   speedLimit: initial.speedLimit,
   slowMode: initial.slowMode,
   slowModeSpeed: initial.slowModeSpeed,

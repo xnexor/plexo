@@ -15,6 +15,7 @@ import type {
   TorrentDownloadState,
   TorrentPieceState
 } from '../../shared/types'
+import type { TelegramReaderCount } from '../../shared/telegramReaders'
 import type { NetworkMonitor } from '../network/interfaces'
 import type { Limits } from '../network/limits'
 import type { DownloadFile } from './downloadFile'
@@ -109,6 +110,8 @@ export interface TransferHost {
   failNetwork(network: DownloadNetwork, cause: unknown): void
   scheduleUpdate(): void
   getProxyForInterface?(networkId: string): ProxyConfig | undefined
+  /** Telegram only: connections per download, as picked in Settings (8, 12 or 16). */
+  telegramReaderCount?(): TelegramReaderCount
   /** The server turned the download's link away (401, 403, 410): asks the link it was given for
    * a fresh one to the same file and switches to it. Whether it did; undefined when there's no
    * other link to ask. */

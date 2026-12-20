@@ -50,7 +50,15 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   or one Windows renumbered, like the Huawei modem going from Ethernet 7 to
   Ethernet 6 — starts off until turned on there, instead of joining downloads
   unnoticed; with no saved selection yet, everything starts on. All networks
-  off is said plainly and nothing starts.
+  off is said plainly and nothing starts. Saving the selection also applies it to
+  downloads already running or paused — a network switched off there stops being used
+  by them too (what it already delivered stays credited to it), and switching one back
+  on makes it available again without starting a new download.
+- **Telegram connections per download.** _Settings → All downloads_ picks 8 (the
+  default), 12 or 16 Telegram readers per download, applied to running downloads too:
+  raising adds readers, lowering retires the extras with their progress kept. Whether
+  more connections help depends on Telegram's per-account speed cap, so it is a
+  setting to test, not a promise.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

@@ -6,6 +6,7 @@ import type {
   TelegramReaderState
 } from '../../shared/types'
 import { describeError } from '../../shared/errors'
+import { DEFAULT_TELEGRAM_READER_COUNT, telegramReaderPoolSize } from '../../shared/telegramReaders'
 import { advanceBlock } from './blockProgress'
 import {
   delay,
@@ -58,7 +59,8 @@ export class TelegramFileError extends Error {
 export const FILE_CHUNK_BYTES = 1024 * 1024
 /** Readers, each holding one dedicated connection to Telegram's DC under the same login —
  * the shape of a fast download in Telegram's own desktop client. */
-export const READER_POOL = 8
+/** The default pool; Settings can raise it to 12 or 16 (see shared/telegramReaders). */
+export const READER_POOL = DEFAULT_TELEGRAM_READER_COUNT
 const MAX_RETRIES = 12
 const RETRY_BASE_MS = 1_000
 const RETRY_MAX_MS = 30_000
@@ -66,7 +68,7 @@ const RETRY_MAX_MS = 30_000
  * whole download does: a dead reader is replaced (its connection rebuilt) rather than
  * failing a download the other networks are still carrying. Bounded, so a Telegram that
  * stays unreachable still ends the download — resumable — instead of looping forever. */
-const MAX_DEAD_READERS = READER_POOL * 2
+const MAX_DEAD_READERS = 16 * 2
 /** A rate-limit wait longer than this ends the download (resumable) rather than holding it. */
 const RATE_WAIT_MAX_MS = 120_000
 /** The most times a download re-locates its file over stale references. */
@@ -126,6 +128,9 @@ export class TelegramTransfer implements Transfer {
   private refreshes = 0
   /** See MAX_DEAD_READERS. */
   private deadReaders = 0
+  /** The reader cap last reconciled with: only a lowered cap retires readers, never
+   * the pool naturally shrinking as blocks complete near a file's end. */
+  private lastReaderCap: number | undefined
 
   constructor(
     private readonly runtime: TelegramTransferTarget,
@@ -166,12 +171,30 @@ export class TelegramTransfer implements Transfer {
     // A photo's size is unknown, so its one block runs sequentially; everything else splits
     // across the pool.
     const incomplete = state.blocks.filter((block) => block.status !== 'completed').length
-    const desired =
-      incomplete === 0
-        ? 0
-        : photoDownload(this.runtime.requestPayload)
-          ? 1
-          : Math.min(READER_POOL, incomplete)
+    const chosen = this.host.telegramReaderCount?.()
+    const desired = telegramReaderPoolSize(
+      chosen,
+      incomplete,
+      photoDownload(this.runtime.requestPayload)
+    )
+    const cap = photoDownload(this.runtime.requestPayload)
+      ? 1
+      : (chosen ?? DEFAULT_TELEGRAM_READER_COUNT)
+    const lowered = this.lastReaderCap !== undefined && cap < this.lastReaderCap
+    this.lastReaderCap = cap
+    // The count was lowered in Settings: retire the extras. Their blocks go back to
+    // the pool with what they already wrote kept, so nothing is lost.
+    if (lowered && this.readers.size > desired) {
+      const stateById = new Map(state.readers.map((reader) => [reader.id, reader]))
+      const extras = [...this.readers.values()]
+        .sort((a, b) => {
+          const aBusy = stateById.get(a.id)?.currentBlockIndex !== undefined
+          const bBusy = stateById.get(b.id)?.currentBlockIndex !== undefined
+          return Number(aBusy) - Number(bBusy) || b.id - a.id
+        })
+        .slice(0, this.readers.size - desired)
+      for (const extra of extras) extra.controller.abort()
+    }
     while (this.workers.size < desired && this.readers.size < desired) {
       this.addReader()
     }
@@ -205,12 +228,19 @@ export class TelegramTransfer implements Transfer {
     this.lastHalveAt = 0
     this.refreshes = 0
     this.deadReaders = 0
+    this.lastReaderCap = undefined
     void this.disposeSource()
   }
 
-  wake(): void {
-    // Nothing of this transfer's waits on a backoff that a network change should cut short:
-    // the readers retry on their own.
+  wake(pick: (networkId: string) => boolean): void {
+    // A network switched off in Settings: its readers stop now instead of landing one
+    // more chunk through it. Each is replaced on an enabled network by the reconcile in
+    // addReader's finally, and its block goes back with its progress kept.
+    const stateById = new Map(this.runtime.state.readers.map((reader) => [reader.id, reader]))
+    for (const reader of this.readers.values()) {
+      const interfaceId = stateById.get(reader.id)?.interfaceId
+      if (interfaceId && pick(interfaceId)) reader.controller.abort()
+    }
   }
 
   systemResumed(): void {
@@ -538,6 +568,10 @@ export class TelegramTransfer implements Transfer {
         continue
       }
       if (blockFinished) return { type: 'completed' }
+      if (self.controller.signal.aborted || (state.status as DownloadStatus) !== 'downloading') {
+        this.handBack(block)
+        return { type: 'stopped' }
+      }
       // Nothing more to claim (the download may be ending) — the unfinished block is this
       // reader's still, so its next chunk goes out now rather than never.
       prefetch = fire(block, nextOffset)

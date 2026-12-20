@@ -19,6 +19,7 @@ import {
   type InitialState,
   type ThemeSource
 } from '../../shared/types'
+import { DEFAULT_TELEGRAM_READER_COUNT } from '../../shared/telegramReaders'
 import { DownloadManager } from '../download/downloadManager'
 import { getDefaultDownloadsDir, getHomeDir } from '../download/paths'
 import { listHistory } from '../download/history'
@@ -211,6 +212,7 @@ export function registerIpcHandlers(
         // Proxy passwords stay in the main process: the window only learns there is one.
         networkPreferences: networkPreferencesForWindow(settings.networkPreferences ?? {}),
         downloadsAtOnce: settings.downloadsAtOnce ?? DOWNLOADS_AT_ONCE.default,
+        telegramReaderCount: settings.telegramReaderCount ?? DEFAULT_TELEGRAM_READER_COUNT,
         speedLimit: settings.speedLimit,
         slowMode: settings.slowMode ?? false,
         slowModeSpeed: settings.slowModeSpeed ?? DEFAULT_SLOW_MODE_SPEED,
@@ -231,6 +233,7 @@ export function registerIpcHandlers(
         themeSource: currentThemeSource(),
         networkPreferences: {},
         downloadsAtOnce: DOWNLOADS_AT_ONCE.default,
+        telegramReaderCount: DEFAULT_TELEGRAM_READER_COUNT,
         slowMode: false,
         slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
         speedUnit: 'bytes',

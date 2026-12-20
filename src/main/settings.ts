@@ -14,6 +14,7 @@ import { readJson, updateJson } from './jsonFile'
 import { DEFAULT_DOWNLOAD_SCHEDULE, validSchedule } from '../shared/downloadSchedule'
 import { isLocaleCode } from '../shared/i18n'
 import { carryOverDevicePreferences } from '../shared/networkPreferences'
+import { sanitizeTelegramReaderCount } from '../shared/telegramReaders'
 import { sameProxyEndpoint } from '../shared/proxy'
 import { resolveMainLanguage } from './i18n'
 
@@ -265,6 +266,8 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   if (parsed.networkPreferences !== undefined) {
     settings.networkPreferences = sanitizeNetworkPreferences(parsed.networkPreferences)
   }
+  const telegramReaderCount = sanitizeTelegramReaderCount(parsed.telegramReaderCount)
+  if (telegramReaderCount !== undefined) settings.telegramReaderCount = telegramReaderCount
   const speedLimit = byteCount(parsed.speedLimit)
   if (speedLimit !== undefined) settings.speedLimit = speedLimit
   const slowModeSpeed = byteCount(parsed.slowModeSpeed)

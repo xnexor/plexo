@@ -1,3 +1,5 @@
+import type { TelegramReaderCount } from './telegramReaders'
+
 export type NetworkInterfaceKind = 'wifi' | 'usb' | 'ethernet' | 'bridge' | 'other'
 export type IpFamily = 4 | 6
 
@@ -547,6 +549,8 @@ export interface NetworkPreference {
 
 export type NetworkPreferences = Record<string, NetworkPreference>
 
+export type { TelegramReaderCount } from './telegramReaders'
+
 /** Where the app's own update is (see main/updater.ts). `version` is the update's, once one is
  * found; `percent` only means something while downloading. */
 export interface UpdateState {
@@ -586,6 +590,9 @@ export interface AppSettings {
   networkPreferences?: NetworkPreferences
   /** How many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce?: number
+  /** Telegram connections per download: 8, 12 or 16 (see shared/telegramReaders).
+   * Unset: 8, the long-standing default. */
+  telegramReaderCount?: TelegramReaderCount
   /** Bytes a second every download together may take, over every network; unset: no limit. */
   speedLimit?: number
   /** While on, slowModeSpeed stands in for speedLimit: a one-click lower limit for calls. */
@@ -622,6 +629,7 @@ export interface InitialState {
   themeSource: ThemeSource
   networkPreferences: NetworkPreferences
   downloadsAtOnce: number
+  telegramReaderCount: TelegramReaderCount
   speedLimit?: number
   slowMode: boolean
   slowModeSpeed: number

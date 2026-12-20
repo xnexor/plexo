@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { TelegramMediaType } from '../src/shared/types'
+import type { DownloadNetwork, TelegramMediaType } from '../src/shared/types'
 import { expect, test, type PlexoApp } from './fixtures'
 import { seededBytes } from './origin'
 
@@ -150,5 +150,37 @@ test.describe('Telegram Saved Messages downloads', () => {
     await plexo.waitForStatus('completed', 30_000)
     // 3 MiB at 512 KB/s is 6 s; unthrottled, the fake serves it in under 1 s.
     expect(Date.now() - started).toBeGreaterThan(5_000)
+  })
+
+  test('the Settings network selection applies to an existing paused download', async ({
+    plexo
+  }) => {
+    const interfaces = await plexo.api.listInterfaces()
+    expect(interfaces.length).toBeGreaterThan(0)
+    const target = interfaces[0].id
+    const id = await startItem(plexo, 1, 'video', 'clip.mp4', 3 * KB * KB)
+    await plexo.api.pauseDownload(id)
+    await plexo.waitForStatus('paused', 15_000)
+    const networkOf = async (): Promise<DownloadNetwork | undefined> =>
+      (await plexo.all())
+        .find((state) => state.id === id)
+        ?.networks.find((network) => network.id === target)
+    expect((await networkOf())?.enabled).toBe(true)
+
+    // Off in Settings (saved explicitly for every network present): the existing
+    // download shows it off too, not only downloads started afterwards.
+    await plexo.api.updateSettings({
+      networkPreferences: Object.fromEntries(
+        interfaces.map((iface) => [iface.id, { off: iface.id === target }])
+      )
+    })
+    await expect.poll(async () => (await networkOf())?.enabled).toBe(false)
+    expect((await networkOf())?.status).toBe('off')
+
+    // Back on in Settings: available to the same download again.
+    await plexo.api.updateSettings({
+      networkPreferences: Object.fromEntries(interfaces.map((iface) => [iface.id, { off: false }]))
+    })
+    await expect.poll(async () => (await networkOf())?.enabled).toBe(true)
   })
 })

@@ -1,4 +1,4 @@
-import type { NetworkPreferences } from './types'
+import type { DownloadNetwork, NetworkPreferences } from './types'
 
 /** Moves what's saved under a network's device name to its id, for a network whose id has since
  * stopped being that name (a USB adapter is now known by its serial), so its name, limits and
@@ -55,4 +55,44 @@ export function withNetworkSelection(
     result[id] = { ...result[id], off: !enabledIds.includes(id) }
   }
   return result
+}
+
+/** Applies the saved Settings selection to one existing download's networks, in place:
+ * a network switched off in Settings stops being On for that download too (not only for
+ * downloads started afterwards), and one switched on becomes available to it again.
+ * What each network already delivered stays — the chunk history keeps its colours.
+ * Says whether anything changed. */
+export function applyNetworkSelection(
+  networks: DownloadNetwork[],
+  preferences: NetworkPreferences
+): boolean {
+  let changed = false
+  for (const network of networks) {
+    const enabled = isNetworkEnabled(preferences, network.id)
+    if (network.enabled !== enabled) {
+      network.enabled = enabled
+      changed = true
+    }
+    if (!enabled && network.status !== 'off') {
+      network.status = 'off'
+      network.speedBytesPerSec = 0
+      changed = true
+    }
+  }
+  return changed
+}
+
+/** Whether two saved selections differ in what downloads may use — the only part of
+ * network preferences that existing downloads must be re-synced for. */
+export function networkSelectionChanged(
+  before: NetworkPreferences,
+  after: NetworkPreferences
+): boolean {
+  const ids = new Set([...Object.keys(before), ...Object.keys(after)])
+  // A first saved selection also flips unknown networks from on to off.
+  if (hasSavedNetworkSelection(before) !== hasSavedNetworkSelection(after)) return true
+  for (const id of ids) {
+    if (isNetworkEnabled(before, id) !== isNetworkEnabled(after, id)) return true
+  }
+  return false
 }
