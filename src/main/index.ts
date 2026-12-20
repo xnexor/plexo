@@ -35,6 +35,10 @@ import { observeExit, reportFailure, setReporting } from './reporting'
 // the Dock tooltip/menu bar — must be set before the app is ready. Packaged builds already get
 // this from electron-builder's productName, but setting it here keeps dev and packaged in sync.
 app.setName('Plexo Babak')
+// Windows identifies toasts (and routes their clicks) by AppUserModelID, matching the
+// installed shortcut's: set it before the app is ready, not after. In dev the toolkit
+// substitutes the Electron executable's path, which is what dev toasts are attributed to.
+electronApp.setAppUserModelId('com.plexo.babak')
 
 // Each e2e test runs against its own throwaway userData folder (downloads, manifests, settings).
 if (testKnobs.userDataDir) app.setPath('userData', testKnobs.userDataDir)
@@ -245,8 +249,6 @@ app.whenReady().then(async () => {
     await saveSettings({ v1ErrorReporting: false }).catch(() => {})
   }
   await setReporting(false)
-  electronApp.setAppUserModelId('com.plexo.babak')
-
   // A failed move keeps the old file, to retry next launch — it must never stop the window opening.
   await migrateLegacyNetworkPreferences().catch((error) => {
     reportFailure('preferences', error)

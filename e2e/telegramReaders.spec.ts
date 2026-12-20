@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { Writable } from 'node:stream'
 import { TelegramTransfer } from '../src/main/download/telegramTransfer'
 import { Meters, type TransferHost } from '../src/main/download/transfer'
 import {
@@ -114,6 +115,235 @@ test.describe('telegram reader count @smoke', () => {
     await expect.poll(() => state.readers.length).toBe(12)
 
     transfer.abort()
+    await Promise.allSettled([...transfer.running()])
+  })
+})
+
+test.describe('telegram stall watchdog @smoke', () => {
+  const BLOCK = 4096
+
+  function harness(
+    blocks: HttpBlockState[],
+    makeSource: () => {
+      unknownSize: boolean
+      request: (offset: number, limit: number, signal: AbortSignal) => Promise<Buffer>
+      refresh: () => Promise<void>
+      dispose: () => Promise<void>
+    },
+    options = { stallTimeoutMs: 1_000, maxStallTimeoutMs: 4_000, maxStallRecoveries: 6 }
+  ): {
+    state: TelegramDownloadState
+    transfer: TelegramTransfer
+    failures: string[]
+    written: Map<number, Buffer>
+  } {
+    const state = {
+      id: 'stall',
+      kind: 'telegram',
+      status: 'downloading',
+      networks: [
+        {
+          transfer: 'telegram',
+          id: 'singbox_tun',
+          label: 'singbox_tun',
+          kind: 'other',
+          enabled: true,
+          status: 'on',
+          bytesDownloaded: 0,
+          speedBytesPerSec: 0,
+          retries: 0
+        }
+      ],
+      readers: [],
+      peakReaders: 0,
+      blocks,
+      totalBlocks: blocks.length,
+      blockSizeBytes: BLOCK,
+      bytesDownloaded: blocks.reduce((sum, block) => sum + block.bytesDownloaded, 0),
+      totalBytes: blocks.length * BLOCK
+    } as unknown as TelegramDownloadState
+    const failures: string[] = []
+    const written = new Map<number, Buffer>()
+    const host = {
+      limits: { take: () => 0 },
+      downloadsOn: () => 1,
+      reconcile: () => transfer.reconcile(),
+      failDownload: (message: string) => failures.push(message),
+      failNetwork: () => {},
+      scheduleUpdate: () => {},
+      telegramReaderCount: () => 8
+    } as unknown as TransferHost
+    const transfer = new TelegramTransfer(
+      {
+        state,
+        requestPayload: { kind: 'telegram', mediaType: 'video' } as StartTelegramDownloadRequest,
+        stop: new AbortController(),
+        file: {
+          writer: (offset: number) =>
+            new Writable({
+              write(chunk: Buffer, _encoding, callback) {
+                written.set(offset, Buffer.from(chunk))
+                callback()
+              }
+            })
+        } as never,
+        blocks,
+        meters: new Meters()
+      },
+      host,
+      makeSource,
+      options
+    )
+    return { state, transfer, failures, written }
+  }
+
+  const block = (index: number, status: HttpBlockState['status'], bytes = 0): HttpBlockState => ({
+    kind: 'http',
+    index,
+    rangeStart: index * BLOCK,
+    rangeEnd: index * BLOCK + BLOCK - 1,
+    bytesDownloaded: bytes,
+    bytesByInterface: bytes > 0 ? { singbox_tun: bytes } : {},
+    status
+  })
+
+  test('a download stuck at zero near its end recovers by itself, keeping its blocks', async () => {
+    // The 087.mp4 shape: nine blocks in, the last half in, its one reader hung with no
+    // error — the request never settles and ignores its abort signal.
+    const blocks = [
+      ...Array.from({ length: 9 }, (_, index) => block(index, 'completed', BLOCK)),
+      block(9, 'pending', BLOCK / 2)
+    ]
+    let sources = 0
+    const { state, transfer, failures } = harness(blocks, () => {
+      sources += 1
+      const first = sources === 1
+      return {
+        unknownSize: false,
+        request: (offset: number, limit: number) =>
+          first
+            ? new Promise<Buffer>(() => {})
+            : Promise.resolve(Buffer.alloc(Math.min(limit, blocks.length * BLOCK - offset), 7)),
+        refresh: async () => {},
+        dispose: async () => {}
+      }
+    })
+
+    transfer.reconcile()
+    await expect.poll(() => blocks[9].status).toBe('downloading')
+    transfer.tick(0)
+    transfer.tick(999)
+    expect(sources).toBe(1)
+    transfer.tick(1_000)
+
+    await expect.poll(() => blocks[9].status).toBe('completed')
+    expect(sources).toBe(2)
+    expect(failures).toEqual([])
+    expect(state.bytesDownloaded).toBe(blocks.length * BLOCK)
+    expect(blocks.slice(0, 9).every((entry) => entry.bytesDownloaded === BLOCK)).toBe(true)
+    transfer.abort()
+    await Promise.allSettled([...transfer.running()])
+  })
+
+  test('a slow download that keeps landing bytes is not restarted', async () => {
+    const blocks = [block(0, 'pending'), block(1, 'pending'), block(2, 'pending')]
+    let sources = 0
+    const { state, transfer, failures } = harness(blocks, () => {
+      sources += 1
+      return {
+        unknownSize: false,
+        request: async (_offset: number, limit: number) => {
+          await new Promise((resolve) => setTimeout(resolve, 15))
+          return Buffer.alloc(limit, 3)
+        },
+        refresh: async () => {},
+        dispose: async () => {}
+      }
+    })
+
+    transfer.reconcile()
+    transfer.tick(0)
+    // Each chunk lands well past the stall threshold on the tick clock, but bytes keep
+    // arriving between ticks, so the watchdog clock keeps restarting.
+    await expect.poll(() => state.bytesDownloaded).toBeGreaterThan(0)
+    transfer.tick(5_000)
+    await expect.poll(() => blocks.every((entry) => entry.status === 'completed')).toBe(true)
+    transfer.tick(10_000)
+    expect(sources).toBe(1)
+    expect(failures).toEqual([])
+    transfer.abort()
+    await Promise.allSettled([...transfer.running()])
+  })
+
+  test('paused and all-networks-off downloads are left alone, with a fresh grace after', async () => {
+    const blocks = [block(0, 'pending')]
+    let sources = 0
+    const { state, transfer, failures } = harness(blocks, () => {
+      sources += 1
+      return {
+        unknownSize: false,
+        request: (_offset: number, _limit: number, signal: AbortSignal) =>
+          new Promise<Buffer>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          }),
+        refresh: async () => {},
+        dispose: async () => {}
+      }
+    })
+
+    transfer.reconcile()
+    await expect.poll(() => blocks[0].status).toBe('downloading')
+    transfer.tick(0)
+    state.status = 'paused'
+    transfer.tick(60_000)
+    expect(sources).toBe(1)
+    state.status = 'downloading'
+    state.networks[0].enabled = false
+    transfer.tick(120_000)
+    expect(sources).toBe(1)
+    state.networks[0].enabled = true
+    transfer.tick(120_999)
+    expect(sources).toBe(1)
+    transfer.tick(121_000)
+    await expect.poll(() => sources).toBe(2)
+    expect(failures).toEqual([])
+    transfer.abort()
+    await Promise.allSettled([...transfer.running()])
+  })
+
+  test('fruitless recoveries back off and then fail resumable instead of looping', async () => {
+    const blocks = [block(0, 'pending')]
+    let sources = 0
+    const { transfer, failures } = harness(
+      blocks,
+      () => {
+        sources += 1
+        return {
+          unknownSize: false,
+          request: () => new Promise<Buffer>(() => {}),
+          refresh: async () => {},
+          dispose: async () => {}
+        }
+      },
+      { stallTimeoutMs: 1_000, maxStallTimeoutMs: 4_000, maxStallRecoveries: 2 }
+    )
+
+    transfer.reconcile()
+    await expect.poll(() => blocks[0].status).toBe('downloading')
+    transfer.tick(0)
+    transfer.tick(1_000)
+    await expect.poll(() => sources).toBe(2)
+    // The second threshold is doubled: 1 s more is not enough, 2 s is.
+    transfer.tick(2_000)
+    expect(sources).toBe(2)
+    transfer.tick(3_000)
+    await expect.poll(() => sources).toBe(3)
+    transfer.tick(7_000)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain('stalled')
+    transfer.tick(60_000)
+    expect(sources).toBe(3)
+    expect(failures).toHaveLength(1)
     await Promise.allSettled([...transfer.running()])
   })
 })

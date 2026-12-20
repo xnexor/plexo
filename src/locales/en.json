@@ -12,7 +12,9 @@
     "downloadCompleteTitle": "Download complete",
     "downloadCompleteBody": "{{fileName}} has finished downloading. Click to show in folder.",
     "downloadFailedTitle": "Download failed",
-    "downloadFailedBody": "{{fileName}}: {{reason}}"
+    "downloadFailedBody": "{{fileName}}: {{reason}}",
+    "downloadRevealFailedTitle": "Couldn't show the download",
+    "downloadRevealFailedBody": "{{fileName}} may have moved or been deleted. Click to open Plexo."
   },
   "tray": {
     "open": "Open Plexo",

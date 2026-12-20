@@ -73,6 +73,25 @@ const MAX_DEAD_READERS = 16 * 2
 const RATE_WAIT_MAX_MS = 120_000
 /** The most times a download re-locates its file over stale references. */
 const MAX_REFERENCE_REFRESHES = 5
+/** No bytes written for this long while a download should be moving means something is
+ * hung without an error to retry on — a source still opening, a stale-reference refresh,
+ * a disk write, or the one reader holding the last block. The individual Telegram request
+ * already times out at 30 s (see telegram/service.ts); this watchdog covers the waits
+ * around it, which have no signal of their own. 45 s is past that request timeout plus a
+ * first retry, so a merely slow chunk is not restarted for being slow. */
+export const TELEGRAM_STALL_TIMEOUT_MS = 45_000
+/** Consecutive stall recoveries with no byte landing between them before the download
+ * fails (resumable) with the stall as its reason, instead of rebuilding forever. */
+const MAX_STALL_RECOVERIES = 6
+/** The stall threshold doubles after each fruitless recovery, up to this: a Telegram or
+ * network that stays dead is asked again ever less often, never hammered. */
+const MAX_STALL_TIMEOUT_MS = 300_000
+
+export interface TelegramTransferOptions {
+  stallTimeoutMs?: number
+  maxStallTimeoutMs?: number
+  maxStallRecoveries?: number
+}
 
 interface ReaderRuntime {
   id: number
@@ -131,11 +150,20 @@ export class TelegramTransfer implements Transfer {
   /** The reader cap last reconciled with: only a lowered cap retires readers, never
    * the pool naturally shrinking as blocks complete near a file's end. */
   private lastReaderCap: number | undefined
+  /** Which reader claimed each block, by block index: a retired reader handing its block
+   * back must not un-claim the replacement reader that took it over. */
+  private blockOwners = new Map<number, number>()
+  /** Stall watchdog (see TELEGRAM_STALL_TIMEOUT_MS): when bytes last landed, how many
+   * there were then, and how many recoveries since have landed nothing. */
+  private lastProgressAt: number | undefined
+  private lastProgressBytes = 0
+  private stallRecoveries = 0
 
   constructor(
     private readonly runtime: TelegramTransferTarget,
     private readonly host: TransferHost,
-    private readonly makeSource: () => Promise<TelegramFileSource> | TelegramFileSource
+    private readonly makeSource: () => Promise<TelegramFileSource> | TelegramFileSource,
+    private readonly options: TelegramTransferOptions = {}
   ) {}
 
   private source(): Promise<TelegramFileSource> {
@@ -200,10 +228,88 @@ export class TelegramTransfer implements Transfer {
     }
   }
 
-  tick(): void {
+  tick(now: number): void {
     // The manager's reconcile runs from here each tick as it does for HTTP, so a network
     // turned off, a limit reached or a schedule window closing is noticed mid-run.
     this.host.reconcile()
+    this.watchForStall(now)
+  }
+
+  /** A download that should be moving but has written no byte for the stall threshold is
+   * hung somewhere no error reaches: every reader is retired (its claimed blocks handed
+   * back with their progress kept), the source and its connections are dropped, and a
+   * fresh pool starts — what Pause/Resume did by hand, without losing a block. Paused,
+   * all-networks-off and rate-limit waits are not stalls: the clock restarts for them.
+   * Any byte landing resets the recovery count; fruitless recoveries back off and are
+   * capped, after which the download fails resumable saying it stalled. */
+  private watchForStall(now: number): void {
+    const { state } = this.runtime
+    if (this.lastProgressAt === undefined) {
+      this.lastProgressAt = now
+      this.lastProgressBytes = state.bytesDownloaded
+      return
+    }
+    const shouldMove =
+      !this.stopped &&
+      state.status === 'downloading' &&
+      this.runtime.blocks.some((block) => block.status !== 'completed') &&
+      state.networks.some((network) => network.enabled) &&
+      this.rateLimitedUntil <= now
+    if (!shouldMove) {
+      this.lastProgressAt = now
+      this.lastProgressBytes = state.bytesDownloaded
+      return
+    }
+    if (state.bytesDownloaded !== this.lastProgressBytes) {
+      this.lastProgressAt = now
+      this.lastProgressBytes = state.bytesDownloaded
+      this.stallRecoveries = 0
+      return
+    }
+    const base = this.options.stallTimeoutMs ?? TELEGRAM_STALL_TIMEOUT_MS
+    const cap = this.options.maxStallTimeoutMs ?? MAX_STALL_TIMEOUT_MS
+    const threshold = Math.min(base * 2 ** this.stallRecoveries, Math.max(base, cap))
+    if (now - this.lastProgressAt < threshold) return
+    const maxRecoveries = this.options.maxStallRecoveries ?? MAX_STALL_RECOVERIES
+    if (this.stallRecoveries >= maxRecoveries) {
+      this.stopped = true
+      this.retireReaders()
+      void this.disposeSource()
+      const error = new Error(
+        'Telegram download stalled: no progress after repeated connection rebuilds — resume to try again.'
+      )
+      this.host.failDownload(error.message, false, error)
+      this.host.scheduleUpdate()
+      return
+    }
+    this.stallRecoveries += 1
+    this.lastProgressAt = now
+    this.retireReaders()
+    void this.disposeSource()
+    this.reconcile()
+    this.host.scheduleUpdate()
+  }
+
+  /** Retires readers now, even ones hung in a wait their abort signal can't reach (a
+   * source opening, a refresh, a disk write): their blocks go back to the pool with the
+   * bytes already written kept, and replacements claim them. A retired reader that later
+   * wakes finds its controller aborted and its blocks no longer its own, so it neither
+   * claims new work nor un-claims its replacement's block. */
+  private retireReaders(): void {
+    const { state } = this.runtime
+    for (const self of [...this.readers.values()]) {
+      this.readers.delete(self.id)
+      this.workers.delete(self.id)
+      const index = state.readers.findIndex((reader) => reader.id === self.id)
+      if (index >= 0) state.readers.splice(index, 1)
+      for (const [blockIndex, owner] of [...this.blockOwners]) {
+        if (owner !== self.id) continue
+        this.blockOwners.delete(blockIndex)
+        const block = this.runtime.blocks.find((entry) => entry.index === blockIndex)
+        if (block && block.status === 'downloading') block.status = 'pending'
+      }
+      self.controller.abort()
+    }
   }
 
   running(): Iterable<Promise<void>> {
@@ -229,6 +335,9 @@ export class TelegramTransfer implements Transfer {
     this.refreshes = 0
     this.deadReaders = 0
     this.lastReaderCap = undefined
+    this.blockOwners.clear()
+    this.lastProgressAt = undefined
+    this.stallRecoveries = 0
     void this.disposeSource()
   }
 
@@ -246,10 +355,11 @@ export class TelegramTransfer implements Transfer {
   systemResumed(): void {
     // The sockets under the session are likely dead, though nothing says so until a request
     // fails; dropping the in-flight ones makes that happen now rather than after a stall.
-    for (const reader of this.readers.values()) reader.controller.abort()
-    this.readers.clear()
-    this.workers.clear()
+    // Their blocks go back too, or the replacements would wait on blocks nobody holds.
+    this.retireReaders()
     this.stopped = false
+    this.lastProgressAt = undefined
+    this.stallRecoveries = 0
     void this.disposeSource()
   }
 
@@ -317,10 +427,11 @@ export class TelegramTransfer implements Transfer {
 
   /** Claims the first pending block for `reader`, synchronously — no other reader can take
    * it between the find and here. */
-  private claimBlock(reader: TelegramReaderState): HttpBlockState | undefined {
+  private claimBlock(reader: TelegramReaderState, self: ReaderRuntime): HttpBlockState | undefined {
     const block = this.runtime.blocks.find((entry) => entry.status === 'pending')
     if (!block) return undefined
     block.status = 'downloading'
+    this.blockOwners.set(block.index, self.id)
     reader.interfaceId = this.networkOf(reader)?.id ?? reader.interfaceId
     block.interfaceId = reader.interfaceId
     reader.currentBlockIndex = block.index
@@ -357,7 +468,7 @@ export class TelegramTransfer implements Transfer {
         continue
       }
 
-      const block = this.claimBlock(reader)
+      const block = this.claimBlock(reader, self)
       if (!block) {
         if (this.runtime.blocks.some((entry) => entry.status === 'downloading')) {
           // Stay available: a block in flight may be handed back by its reader failing.
@@ -408,9 +519,18 @@ export class TelegramTransfer implements Transfer {
     }
   }
 
-  /** Returns a block to the pool, keeping what was written of it. */
-  private handBack(block: HttpBlockState): void {
+  /** Returns a block to the pool, keeping what was written of it. Only its owner may:
+   * a retired reader waking late must not un-claim its replacement's block. */
+  private handBack(block: HttpBlockState, self: ReaderRuntime): void {
+    const owner = this.blockOwners.get(block.index)
+    if (owner !== undefined && owner !== self.id) return
+    this.blockOwners.delete(block.index)
     if (block.status === 'downloading') block.status = 'pending'
+  }
+
+  private completeBlock(block: HttpBlockState): void {
+    this.blockOwners.delete(block.index)
+    block.status = 'completed'
   }
 
   /** The request size for a chunk at `offset` within `block`: 1 MiB mid-file, over-asked up
@@ -464,7 +584,7 @@ export class TelegramTransfer implements Transfer {
       const { block, offset, networkId } = prefetch
       const settled = await prefetch.promise
       if (settled instanceof Error) {
-        this.handBack(block)
+        this.handBack(block, self)
         if (self.controller.signal.aborted || (state.status as DownloadStatus) !== 'downloading') {
           return { type: 'stopped' }
         }
@@ -475,7 +595,7 @@ export class TelegramTransfer implements Transfer {
           // OFFSET_INVALID, not an empty chunk. The offset is the file's size.
           state.totalBytes = offset
           advanceBlock(block, networkId, offset - block.rangeStart)
-          block.status = 'completed'
+          this.completeBlock(block)
           recomputeAggregates(state, this.runtime.blocks)
           this.host.scheduleUpdate()
           return { type: 'completed' }
@@ -491,7 +611,7 @@ export class TelegramTransfer implements Transfer {
       }
       if (settled.length === 0) {
         if (block.rangeEnd !== null) {
-          this.handBack(block)
+          this.handBack(block, self)
           return {
             type: 'give-up',
             error: new Error('Telegram closed this file early — resume to try again.')
@@ -500,7 +620,7 @@ export class TelegramTransfer implements Transfer {
         // The end of the photo: its size is known now, and the block with it.
         state.totalBytes = offset
         advanceBlock(block, networkId, offset - block.rangeStart)
-        block.status = 'completed'
+        this.completeBlock(block)
         recomputeAggregates(state, this.runtime.blocks)
         this.host.scheduleUpdate()
         return { type: 'completed' }
@@ -521,7 +641,7 @@ export class TelegramTransfer implements Transfer {
         if (!blockFinished) {
           next = fire(block, nextOffset)
         } else if (!atEnd) {
-          const claimed = this.claimBlock(reader)
+          const claimed = this.claimBlock(reader, self)
           if (claimed) next = fire(claimed, claimed.rangeStart + claimed.bytesDownloaded)
         }
       }
@@ -530,11 +650,16 @@ export class TelegramTransfer implements Transfer {
         await delay(this.host.limits.take(networkId, usable), self.controller.signal)
         await this.write(offset, settled.subarray(0, usable))
       } catch (error) {
+        this.handBack(block, self)
+        if (next && next.block !== block) this.handBack(next.block, self)
+        if (self.controller.signal.aborted || (state.status as DownloadStatus) !== 'downloading') {
+          // Retired, paused or network-switched while waiting to write: not a failure.
+          return { type: 'stopped' }
+        }
         // The write side (a full disk, a dropped drive) isn't Telegram's doing: end the
-        // download with what it says, keeping the download resumable.
-        if (next) await next.promise
-        this.handBack(block)
-        if (next && next.block !== block) this.handBack(next.block)
+        // download with what it says, keeping the download resumable. Cancelling this
+        // reader also cancels its prefetched chunk instead of awaiting it.
+        self.controller.abort()
         this.host.failDownload(describeError(error), false, error)
         return { type: 'stopped' }
       }
@@ -551,13 +676,13 @@ export class TelegramTransfer implements Transfer {
       }
       if (blockFinished && block.rangeEnd !== null) {
         advanceBlock(block, networkId, block.rangeEnd - block.rangeStart + 1)
-        block.status = 'completed'
+        this.completeBlock(block)
         recomputeAggregates(state, this.runtime.blocks)
       }
       if (atEnd) {
         // The photo's size is known now that its last, short chunk is written.
         state.totalBytes = nextOffset
-        block.status = 'completed'
+        this.completeBlock(block)
         recomputeAggregates(state, this.runtime.blocks)
       }
       this.host.scheduleUpdate()
@@ -569,7 +694,7 @@ export class TelegramTransfer implements Transfer {
       }
       if (blockFinished) return { type: 'completed' }
       if (self.controller.signal.aborted || (state.status as DownloadStatus) !== 'downloading') {
-        this.handBack(block)
+        this.handBack(block, self)
         return { type: 'stopped' }
       }
       // Nothing more to claim (the download may be ending) — the unfinished block is this

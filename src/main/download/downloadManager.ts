@@ -80,6 +80,7 @@ import { describeTorrent, probedTorrentFile } from './torrent/metadata'
 import { TorrentDestination } from './torrent/torrentDestination'
 import { TorrentTransfer } from './torrent/torrentTransfer'
 import { TelegramTransfer } from './telegramTransfer'
+import { DownloadNotifier, type DownloadNotification } from './downloadNotification'
 import { NzbDestination } from './nzb/nzbDestination'
 import {
   parseNzb,
@@ -473,6 +474,23 @@ export class DownloadManager {
   private usenetOn = true
   /** Speed and data limits, for every download together. */
   readonly limits = new Limits(() => this.limitsChanged())
+  /** Completion/failure toasts, retained until clicked or closed (see downloadNotification). */
+  private readonly notifier = new DownloadNotifier({
+    create: (options) => new Notification(options),
+    isSupported: () => !testKnobs.userDataDir && Notification.isSupported(),
+    pathExists,
+    showItemInFolder: (path) => shell.showItemInFolder(path),
+    openPath: (path) => shell.openPath(path),
+    showWindow: () => {
+      const window = this.getWindow()
+      if (window && !window.isDestroyed()) {
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+      }
+    },
+    reportError: (error) => console.error('[plexo] notification', error)
+  })
 
   constructor(
     private getWindow: () => BrowserWindow | null,
@@ -2471,11 +2489,15 @@ export class DownloadManager {
         runtime.state.totalBytes - unwantedBytes(runtime.state) || runtime.state.bytesDownloaded
       await this.persistNow(runtime)
       await runtime.file.discardLeftover().catch(() => {})
-      this.notify(
-        tMain('notifications.downloadCompleteTitle'),
-        tMain('notifications.downloadCompleteBody', { fileName: runtime.state.fileName }),
-        runtime.state.id
-      )
+      this.notify({
+        title: tMain('notifications.downloadCompleteTitle'),
+        body: tMain('notifications.downloadCompleteBody', { fileName: runtime.state.fileName }),
+        revealPath: runtime.state.destinationPath,
+        revealFailedTitle: tMain('notifications.downloadRevealFailedTitle'),
+        revealFailedBody: tMain('notifications.downloadRevealFailedBody', {
+          fileName: runtime.state.fileName
+        })
+      })
     } catch (error) {
       // Cancelled while it repaired or unpacked (see cancel): cancelRuntime takes it from here.
       // Stopped by a quit: it runs again after the relaunch (see suspendAll). Failed while it
@@ -2484,13 +2506,13 @@ export class DownloadManager {
         if (!postProcessing) reportFailure('publish', error)
         runtime.state.status = 'error'
         runtime.state.error = error instanceof Error ? error.message : String(error)
-        this.notify(
-          tMain('notifications.downloadFailedTitle'),
-          tMain('notifications.downloadFailedBody', {
+        this.notify({
+          title: tMain('notifications.downloadFailedTitle'),
+          body: tMain('notifications.downloadFailedBody', {
             fileName: runtime.state.fileName,
             reason: describeError(runtime.state.error)
           })
-        )
+        })
       }
     }
     runtime.publishing = false
@@ -2552,13 +2574,13 @@ export class DownloadManager {
     // Switched off by the user, who needs no telling; the download's error still says so.
     if (message !== USENET_OFF) {
       reportFailure('transfer', cause)
-      this.notify(
-        tMain('notifications.downloadFailedTitle'),
-        tMain('notifications.downloadFailedBody', {
+      this.notify({
+        title: tMain('notifications.downloadFailedTitle'),
+        body: tMain('notifications.downloadFailedBody', {
           fileName: runtime.state.fileName,
           reason: describeError(message)
         })
-      )
+      })
     }
     this.stopRun(runtime)
   }
@@ -2675,31 +2697,8 @@ export class DownloadManager {
     runtime.transfer.reconcile()
   }
 
-  private notify(title: string, body: string, downloadId?: string): void {
-    if (testKnobs.userDataDir || !Notification.isSupported()) return
-    try {
-      const notification = new Notification({ title, body })
-      notification.on('click', () => {
-        const showWindow = (): void => {
-          const window = this.getWindow()
-          if (window && !window.isDestroyed()) {
-            if (window.isMinimized()) window.restore()
-            window.show()
-            window.focus()
-          }
-        }
-        if (downloadId) {
-          void this.reveal(downloadId).then((revealed) => {
-            if (!revealed) showWindow()
-          })
-        } else {
-          showWindow()
-        }
-      })
-      notification.show()
-    } catch {
-      // Best-effort notification
-    }
+  private notify(notification: DownloadNotification): void {
+    this.notifier.notify(notification)
   }
 
   private updateTaskbarProgress(): void {
