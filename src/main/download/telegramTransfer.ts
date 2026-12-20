@@ -59,7 +59,7 @@ export class TelegramFileError extends Error {
 export const FILE_CHUNK_BYTES = 1024 * 1024
 /** Readers, each holding one dedicated connection to Telegram's DC under the same login —
  * the shape of a fast download in Telegram's own desktop client. */
-/** The default pool; Settings can raise it to 12 or 16 (see shared/telegramReaders). */
+/** The default pool; Settings can lower it to 4 or raise it to 12 or 16 (see shared/telegramReaders). */
 export const READER_POOL = DEFAULT_TELEGRAM_READER_COUNT
 const MAX_RETRIES = 12
 const RETRY_BASE_MS = 1_000
@@ -99,6 +99,8 @@ interface ReaderRuntime {
   /** Cuts its waits short when the run stops. */
   wait: AbortSignal
   failures: number
+  /** Ramp-up: how long this reader waits before its first request (see addReader). */
+  startDelayMs: number
 }
 
 type BlockOutcome =
@@ -374,12 +376,20 @@ export class TelegramTransfer implements Transfer {
       status: 'pending'
     }
     state.readers.push(reader)
+    this.runtime.meters.prime(reader.id, reader.interfaceId)
     state.peakReaders = Math.max(state.peakReaders, state.readers.length)
     const self: ReaderRuntime = {
       id: reader.id,
       controller,
       wait: AbortSignal.any([controller.signal, this.runtime.stop.signal]),
-      failures: 0
+      failures: 0,
+      // Ramp-up: readers added together (a resume, a stall rebuild) start their
+      // first requests staggered instead of all at once. Each first request also
+      // builds a fresh bound connection — TCP, MTProto handshake, authorization
+      // export — and eight of those in the same instant over fragile tunnels
+      // saturated the links and took the whole laptop's connection down with
+      // them. 400 ms apart, the pool is fully up in a few seconds.
+      startDelayMs: this.readers.size * 400
     }
     this.readers.set(reader.id, self)
     this.workers.set(
@@ -442,6 +452,7 @@ export class TelegramTransfer implements Transfer {
 
   private async runReader(reader: TelegramReaderState, self: ReaderRuntime): Promise<void> {
     const { state } = this.runtime
+    if (self.startDelayMs > 0) await delay(self.startDelayMs, self.wait)
     let source: TelegramFileSource
     try {
       source = await this.source()

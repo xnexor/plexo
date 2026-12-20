@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { DownloadNotifier, type NotificationLike } from '../src/main/download/downloadNotification'
+import {
+  DownloadNotifier,
+  explorerSelectArgument,
+  type NotificationLike
+} from '../src/main/download/downloadNotification'
 
 class FakeNotification implements NotificationLike {
   shown = false
@@ -40,7 +44,10 @@ interface Harness {
   windowShown: () => number
 }
 
-function harness(existing: string[], options: { revealThrows?: boolean } = {}): Harness {
+function harness(
+  existing: string[],
+  options: { revealThrows?: boolean; revealRejects?: boolean } = {}
+): Harness {
   const toasts: FakeNotification[] = []
   const revealed: string[] = []
   const opened: string[] = []
@@ -54,8 +61,9 @@ function harness(existing: string[], options: { revealThrows?: boolean } = {}): 
     },
     isSupported: () => true,
     pathExists: async (path) => existing.includes(path),
-    showItemInFolder: (path) => {
+    showItemInFolder: (path): void | Promise<void> => {
       if (options.revealThrows) throw new Error('Explorer refused')
+      if (options.revealRejects) return Promise.reject(new Error('explorer.exe could not start'))
       revealed.push(path)
     },
     openPath: async (path) => {
@@ -135,6 +143,27 @@ test.describe('download notification click @smoke', () => {
     await expect.poll(() => opened).toEqual(['E:\\twitter bot'])
     expect(errors).toHaveLength(1)
     await expect.poll(() => toasts).toHaveLength(2)
+  })
+
+  test('explorer.exe failing to start falls back to opening the folder', async () => {
+    const file = 'E:\\twitter bot\\087.mp4'
+    const { toasts, opened, errors, complete } = harness([file, 'E:\\twitter bot'], {
+      revealRejects: true
+    })
+    complete(file)
+    toasts[0].click()
+    await expect.poll(() => opened).toEqual(['E:\\twitter bot'])
+    expect(errors).toHaveLength(1)
+    await expect.poll(() => toasts).toHaveLength(2)
+  })
+
+  test('the Explorer /select argument quotes spaces and commas in the path', () => {
+    expect(explorerSelectArgument('E:\\twitter bot\\087.mp4')).toBe(
+      '/select,"E:\\twitter bot\\087.mp4"'
+    )
+    expect(explorerSelectArgument('E:\\my videos, new\\a, b.mp4')).toBe(
+      '/select,"E:\\my videos, new\\a, b.mp4"'
+    )
   })
 
   test('a plain notification click opens Plexo', async () => {

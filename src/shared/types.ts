@@ -590,7 +590,7 @@ export interface AppSettings {
   networkPreferences?: NetworkPreferences
   /** How many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce?: number
-  /** Telegram connections per download: 8, 12 or 16 (see shared/telegramReaders).
+  /** Telegram connections per download: 4, 8, 12 or 16 (see shared/telegramReaders).
    * Unset: 8, the long-standing default. */
   telegramReaderCount?: TelegramReaderCount
   /** Bytes a second every download together may take, over every network; unset: no limit. */

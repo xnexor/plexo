@@ -64,11 +64,15 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   downloads already running or paused — a network switched off there stops being used
   by them too (what it already delivered stays credited to it), and switching one back
   on makes it available again without starting a new download.
-- **Telegram connections per download.** _Settings → All downloads_ picks 8 (the
+- **Telegram connections per download.** _Settings → All downloads_ picks 4, 8 (the
   default), 12 or 16 Telegram readers per download, applied to running downloads too:
   raising adds readers, lowering retires the extras with their progress kept. Whether
   more connections help depends on Telegram's per-account speed cap, so it is a
-  setting to test, not a promise.
+  setting to test, not a promise; 4 is the calm setting for fragile networks, where
+  eight readers across several tunnels saturated the links and stalled downloads at
+  a displayed 0 B/s. The speed meter averages over ten seconds for the same reason:
+  1 MiB Telegram chunks over a high-latency tunnel land in bursts seconds apart, and
+  a shorter window read 0 B/s between them while progress kept jumping.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall
   back to `E:\twitter bot`. A folder picked in the app still wins.
 

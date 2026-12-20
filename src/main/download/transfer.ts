@@ -110,7 +110,7 @@ export interface TransferHost {
   failNetwork(network: DownloadNetwork, cause: unknown): void
   scheduleUpdate(): void
   getProxyForInterface?(networkId: string): ProxyConfig | undefined
-  /** Telegram only: connections per download, as picked in Settings (8, 12 or 16). */
+  /** Telegram only: connections per download, as picked in Settings (4, 8, 12 or 16). */
   telegramReaderCount?(): TelegramReaderCount
   /** The server turned the download's link away (401, 403, 410): asks the link it was given for
    * a fresh one to the same file and switches to it. Whether it did; undefined when there's no
@@ -121,7 +121,11 @@ export interface TransferHost {
 // Raw per-event deltas are too noisy to display (socket buffers flush in
 // irregular bursts a few ms apart). Averaging over a few seconds instead
 // gives a speed/ETA reading that tracks reality without jumping around.
-const SPEED_WINDOW_MS = 3000
+// Ten seconds, not three: a Telegram reader lands a whole 1 MiB chunk at once, and
+// over a high-latency tunnel the chunks of a pool can land many seconds apart. A
+// three-second window read 0 B/s between those bursts while the progress bar kept
+// jumping — the download was moving, the meter just forgot too fast.
+const SPEED_WINDOW_MS = 10_000
 
 /**
  * Bytes counted as they arrive, and read as a rate only on the download's clock (its tick).
@@ -155,6 +159,16 @@ export class Meter {
 export class Meters {
   readonly connections = new Map<number, Meter>()
   readonly networks = new Map<string, Meter>()
+
+  /** Creates a connection's and its network's meters before any bytes arrive, so the
+   * first chunk counts toward the speed instead of becoming the meter's silent
+   * starting point (see Meter.read). A replacement Telegram reader's first 1 MiB
+   * chunk used to vanish this way, one per reader rebuild. */
+  prime(connectionId: number, networkId: string): void {
+    const now = Date.now()
+    meterOf(this.connections, connectionId).read(now)
+    if (networkId) meterOf(this.networks, networkId).read(now)
+  }
 
   /** Counts `bytes` through connection `connectionId`, on network `networkId`. */
   add(connectionId: number, networkId: string, bytes: number): void {
@@ -200,7 +214,7 @@ export function updateSpeeds(runtime: TransferTarget, now: number): boolean {
   }
   let total = 0
   for (const network of state.networks) {
-    const speed = runtime.meters.networks.get(network.id)?.read(now) ?? 0
+    const speed = meterOf(runtime.meters.networks, network.id).read(now)
     set(network, 'speedBytesPerSec', speed)
     total += speed
   }

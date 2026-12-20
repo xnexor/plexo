@@ -57,7 +57,7 @@ interface AppStore {
   closeTelegram: () => void
   /** Persisted — how many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce: number
-  /** Persisted — Telegram connections per download: 8, 12 or 16. */
+  /** Persisted — Telegram connections per download: 4, 8, 12 or 16. */
   telegramReaderCount: TelegramReaderCount
   /** Persisted — the speed limits (see AppSettings). */
   speedLimit: number | undefined

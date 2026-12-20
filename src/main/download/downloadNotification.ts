@@ -24,7 +24,7 @@ export interface DownloadNotifierDeps {
   create(options: { title: string; body: string }): NotificationLike
   isSupported(): boolean
   pathExists(path: string): Promise<boolean>
-  showItemInFolder(path: string): void
+  showItemInFolder(path: string): void | Promise<void>
   /** Resolves to '' on success, or the OS's reason it couldn't open the path. */
   openPath(path: string): Promise<string>
   showWindow(): void
@@ -90,7 +90,7 @@ export class DownloadNotifier {
     try {
       if (await this.deps.pathExists(revealPath)) {
         try {
-          this.deps.showItemInFolder(revealPath)
+          await this.deps.showItemInFolder(revealPath)
           return
         } catch (error) {
           // Revealing failed (Explorer refused): fall through to opening the folder,
@@ -125,6 +125,16 @@ export class DownloadNotifier {
       }
     }
   }
+}
+
+/** The `explorer.exe` argument that opens a file's folder with the file selected.
+ * Electron's shell.showItemInFolder selects the file when Plexo is in the foreground
+ * (the Finished menu), but from a toast click — Plexo minimised, in the background —
+ * Windows opens the folder and drops the selection. Asking Explorer itself with
+ * /select keeps the selection either way. The path is quoted so spaces and commas in
+ * it survive Explorer's own parsing; a Windows file name cannot contain a quote. */
+export function explorerSelectArgument(path: string): string {
+  return `/select,"${path}"`
 }
 
 /** A Windows path's folder even when read on another OS (tests), else the local rule. */

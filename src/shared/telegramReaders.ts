@@ -1,7 +1,9 @@
 /** How many Telegram connections (readers) one download may run at once. 8 is the
- * long-standing default; 12 and 16 are there to test whether Telegram gives a
- * non-Premium account more speed for more connections, or caps the account. */
-export const TELEGRAM_READER_COUNTS = [8, 12, 16] as const
+ * long-standing default; 4 is the calm setting for fragile networks, where eight
+ * readers across several tunnels can saturate the links and stall everything;
+ * 12 and 16 are there to test whether Telegram gives a non-Premium account more
+ * speed for more connections, or caps the account. */
+export const TELEGRAM_READER_COUNTS = [4, 8, 12, 16] as const
 export type TelegramReaderCount = (typeof TELEGRAM_READER_COUNTS)[number]
 export const DEFAULT_TELEGRAM_READER_COUNT: TelegramReaderCount = 8
 

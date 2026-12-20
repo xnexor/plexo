@@ -1,6 +1,7 @@
 import { reportFailure } from '../reporting'
 import { trashDownload } from './trashDownload'
 import { describeError } from '../../shared/errors'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
@@ -81,7 +82,11 @@ import { describeTorrent, probedTorrentFile } from './torrent/metadata'
 import { TorrentDestination } from './torrent/torrentDestination'
 import { TorrentTransfer } from './torrent/torrentTransfer'
 import { TelegramTransfer } from './telegramTransfer'
-import { DownloadNotifier, type DownloadNotification } from './downloadNotification'
+import {
+  DownloadNotifier,
+  explorerSelectArgument,
+  type DownloadNotification
+} from './downloadNotification'
 import { NzbDestination } from './nzb/nzbDestination'
 import {
   parseNzb,
@@ -451,6 +456,35 @@ async function ensureDiskSpace(destinationDir: string, requiredBytes: number): P
   }
 }
 
+/** Shows a finished file in its folder, selected, from a notification click. On Windows
+ * Explorer is asked directly with /select: shell.showItemInFolder from the background
+ * (Plexo minimised, the usual state when a toast is clicked) opens the folder but drops
+ * the selection, while the same call from the Finished menu, Plexo in the foreground,
+ * selects the file. Elsewhere the shell call is the way. A spawn failure rejects, so
+ * the notifier falls back to opening the folder and saying the file couldn't be shown;
+ * Explorer's exit code is not a failure signal (it is often 1 on success), so only the
+ * spawn itself is awaited. */
+function revealInFileManager(path: string): void | Promise<void> {
+  if (process.platform !== 'win32') {
+    shell.showItemInFolder(path)
+    return
+  }
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn('explorer.exe', [explorerSelectArgument(path)], {
+      detached: true,
+      stdio: 'ignore',
+      // The argument already carries its quotes (see explorerSelectArgument); Node
+      // must pass it to Explorer exactly as written.
+      windowsVerbatimArguments: true
+    })
+    child.once('error', reject)
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
+
 export class DownloadManager {
   private runtimes = new Map<string, DownloadRuntime>()
   /** Downloads whose new link is being checked: two at once could both pass and both resume. */
@@ -480,7 +514,7 @@ export class DownloadManager {
     create: (options) => new Notification(options),
     isSupported: () => !testKnobs.userDataDir && Notification.isSupported(),
     pathExists,
-    showItemInFolder: (path) => shell.showItemInFolder(path),
+    showItemInFolder: (path) => revealInFileManager(path),
     openPath: (path) => shell.openPath(path),
     showWindow: () => {
       const window = this.getWindow()

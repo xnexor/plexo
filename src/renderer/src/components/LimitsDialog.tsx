@@ -478,7 +478,8 @@ function GeneralPage({
         <h4 className={headingClass}>Telegram connections per download</h4>
         <p className={hintClass}>
           More connections may download faster, but Telegram may cap the speed of an account —
-          especially a non-Premium one. If 12 or 16 is no faster, go back to 8.
+          especially a non-Premium one. If 12 or 16 is no faster, go back to 8. On fragile networks,
+          4 is calmer and may stall less.
         </p>
         <ToggleGroup
           value={[String(telegramReaderCount)]}
