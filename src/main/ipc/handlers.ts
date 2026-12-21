@@ -228,6 +228,7 @@ export function registerIpcHandlers(
         destinationDir: destinationExists ? effectiveDir : undefined,
         defaultDestinationDir: settings.defaultDestinationDir,
         ...(!canSealPasswords() && { noKeychain: true }),
+        downloadNotifications: settings.downloadNotifications === true,
         ...autostart.state(settings)
       } satisfies InitialState
     } catch (error) {
@@ -245,6 +246,7 @@ export function registerIpcHandlers(
         slowMode: false,
         slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
         speedUnit: 'bytes',
+        downloadNotifications: false,
         language: FALLBACK_LANGUAGE
       } satisfies InitialState
     }

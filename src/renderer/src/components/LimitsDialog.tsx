@@ -74,6 +74,7 @@ type Draft = Pick<
   | 'defaultDestinationDir'
   | 'openAtLogin'
   | 'startMinimized'
+  | 'downloadNotifications'
   | 'language'
 >
 
@@ -85,6 +86,7 @@ const GENERAL_DEFAULTS = {
   slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
   downloadsAtOnce: DOWNLOADS_AT_ONCE.default,
   telegramReaderCount: DEFAULT_TELEGRAM_READER_COUNT,
+  downloadNotifications: false,
   proxy: DEFAULT_PROXY,
   defaultDestinationDir: undefined
 } satisfies Partial<Draft>
@@ -304,6 +306,7 @@ function GeneralPage({
     proxy,
     openAtLogin,
     startMinimized,
+    downloadNotifications,
     language
   } = draft
   const selectedLocale =
@@ -655,6 +658,22 @@ function GeneralPage({
         </div>
       </section>
       <section className={sectionClass}>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h4 className={headingClass}>Download notifications</h4>
+            <p className={hintClass}>
+              Show a notification when a download finishes or fails, and when Plexo keeps
+              downloading in the tray. Off by default.
+            </p>
+          </div>
+          <Switch
+            checked={downloadNotifications}
+            onCheckedChange={(downloadNotifications) => change({ downloadNotifications })}
+            aria-label="Download notifications"
+          />
+        </div>
+      </section>
+      <section className={sectionClass}>
         <h4 className={headingClass}>{t('settings.language.title')}</h4>
         <p className={hintClass}>{t('settings.language.hint')}</p>
         <div className="flex items-center">
@@ -702,9 +721,9 @@ function GeneralPage({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset all downloads to defaults?</AlertDialogTitle>
             <AlertDialogDescription>
-              This resets total speed, slow mode, downloads at once, Telegram connections, the
-              proxy, default download folder and the download schedule. Network limits stay
-              unchanged.
+              This resets total speed, slow mode, downloads at once, Telegram connections, download
+              notifications, the proxy, default download folder and the download schedule. Network
+              limits stay unchanged.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1198,6 +1217,7 @@ function LimitsEditor({
       defaultDestinationDir,
       openAtLogin,
       startMinimized,
+      downloadNotifications,
       language
     } = useAppStore.getState()
     return {
@@ -1212,6 +1232,7 @@ function LimitsEditor({
       defaultDestinationDir,
       openAtLogin,
       startMinimized,
+      downloadNotifications,
       language
     }
   })
@@ -1264,6 +1285,8 @@ function LimitsEditor({
     }
     if (draft.openAtLogin !== store.openAtLogin) patch.openAtLogin = draft.openAtLogin
     if (draft.startMinimized !== store.startMinimized) patch.startMinimized = draft.startMinimized
+    if (draft.downloadNotifications !== store.downloadNotifications)
+      patch.downloadNotifications = draft.downloadNotifications
     if (draft.language !== store.language) patch.language = draft.language
     // Saving records the network selection explicitly for every network now present, so a
     // network that appears or is renumbered later starts off instead of joining unnoticed.

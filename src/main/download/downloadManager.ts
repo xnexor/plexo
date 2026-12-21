@@ -512,12 +512,15 @@ export class DownloadManager {
   private downloadsAtOnce = DOWNLOADS_AT_ONCE.default
   /** The Usenet switch, as last saved: while it's off, queued NZBs wait rather than start. */
   private usenetOn = true
+  /** Download notifications (babak.13): off unless Settings turns them on. */
+  private downloadNotifications = false
   /** Speed and data limits, for every download together. */
   readonly limits = new Limits(() => this.limitsChanged())
   /** Completion/failure toasts, retained until clicked or closed (see downloadNotification). */
   private readonly notifier = new DownloadNotifier({
     create: (options) => new Notification(options),
     isSupported: () => !testKnobs.userDataDir && Notification.isSupported(),
+    enabled: () => this.downloadNotifications,
     pathExists,
     showItemInFolder: (path) => revealInFileManager(path),
     openPath: (path) => shell.openPath(path),
@@ -552,6 +555,11 @@ export class DownloadManager {
   async applySettings(settings: AppSettings): Promise<void> {
     await this.initialization
     await this.configureSettings(settings)
+  }
+
+  /** Whether download notifications are on, for the tray notice in main/index. */
+  downloadNotificationsEnabled(): boolean {
+    return this.downloadNotifications
   }
 
   /** How many downloads are currently downloading or queued. */
@@ -589,6 +597,7 @@ export class DownloadManager {
       }
     }
     this.downloadsAtOnce = settings.downloadsAtOnce ?? DOWNLOADS_AT_ONCE.default
+    this.downloadNotifications = settings.downloadNotifications === true
     this.limits.configure(settings)
     await this.refreshSchedule()
     this.limitsChanged()

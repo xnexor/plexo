@@ -42,17 +42,19 @@ interface Harness {
   errors: unknown[]
   complete: (revealPath: string) => void
   windowShown: () => number
+  setEnabled: (enabled: boolean) => void
 }
 
 function harness(
   existing: string[],
-  options: { revealThrows?: boolean; revealRejects?: boolean } = {}
+  options: { revealThrows?: boolean; revealRejects?: boolean; enabled?: boolean } = {}
 ): Harness {
   const toasts: FakeNotification[] = []
   const revealed: string[] = []
   const opened: string[] = []
   const errors: unknown[] = []
   let windowShown = 0
+  let enabled = options.enabled ?? true
   const notifier = new DownloadNotifier({
     create: (toastOptions) => {
       const toast = new FakeNotification(toastOptions)
@@ -60,6 +62,7 @@ function harness(
       return toast
     },
     isSupported: () => true,
+    enabled: () => enabled,
     pathExists: async (path) => existing.includes(path),
     showItemInFolder: (path): void | Promise<void> => {
       if (options.revealThrows) throw new Error('Explorer refused')
@@ -90,7 +93,10 @@ function harness(
     opened,
     errors,
     complete,
-    windowShown: () => windowShown
+    windowShown: () => windowShown,
+    setEnabled: (next) => {
+      enabled = next
+    }
   }
 }
 
@@ -164,6 +170,26 @@ test.describe('download notification click @smoke', () => {
     expect(explorerSelectArgument('E:\\my videos, new\\a, b.mp4')).toBe(
       '/select,"E:\\my videos, new\\a, b.mp4"'
     )
+  })
+
+  test('with notifications off, complete and failure toasts are suppressed', () => {
+    const { notifier, toasts, complete } = harness([], { enabled: false })
+    complete('E:\\twitter bot\\087.mp4')
+    notifier.notify({ title: 'Download failed', body: '087.mp4: connection dropped' })
+    expect(toasts).toHaveLength(0)
+  })
+
+  test('turning notifications on shows toasts again, off suppresses them', () => {
+    const { toasts, complete, setEnabled } = harness([], { enabled: false })
+    complete('E:\\twitter bot\\087.mp4')
+    expect(toasts).toHaveLength(0)
+    setEnabled(true)
+    complete('E:\\twitter bot\\087.mp4')
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].shown).toBe(true)
+    setEnabled(false)
+    complete('E:\\twitter bot\\088.mp4')
+    expect(toasts).toHaveLength(1)
   })
 
   test('a plain notification click opens Plexo', async () => {

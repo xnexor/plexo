@@ -48,6 +48,10 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   still need a network on. Photos, whose
   size Telegram does not say ahead of time, end on their short final chunk
   instead of failing with OFFSET_INVALID.
+- **Quiet by default (babak.13).** Download notifications — the complete/
+  failure toasts and the tray notice — are off unless turned on in
+  _Settings → All downloads → Download notifications_. Turning them on
+  restores the toasts, click-to-reveal included.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
   gives up; building a connection and locating the file are time-bounded, a

@@ -23,6 +23,8 @@ export interface DownloadNotification {
 export interface DownloadNotifierDeps {
   create(options: { title: string; body: string }): NotificationLike
   isSupported(): boolean
+  /** The Settings switch, read at notify time so toggling applies at once. */
+  enabled(): boolean
   pathExists(path: string): Promise<boolean>
   showItemInFolder(path: string): void | Promise<void>
   /** Resolves to '' on success, or the OS's reason it couldn't open the path. */
@@ -43,7 +45,7 @@ export class DownloadNotifier {
   constructor(private readonly deps: DownloadNotifierDeps) {}
 
   notify(notification: DownloadNotification): void {
-    if (!this.deps.isSupported()) return
+    if (!this.deps.enabled() || !this.deps.isSupported()) return
     let toast: NotificationLike
     try {
       toast = this.deps.create({ title: notification.title, body: notification.body })

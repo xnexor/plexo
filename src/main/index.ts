@@ -192,7 +192,11 @@ function createWindow(startMinimized = false): void {
       event.preventDefault()
       mainWindow?.hide()
       ensureTray()
-      if (!hasShownTrayNotification && activeCount > 0) {
+      if (
+        !hasShownTrayNotification &&
+        activeCount > 0 &&
+        downloadManager?.downloadNotificationsEnabled()
+      ) {
         hasShownTrayNotification = true
         if (!testKnobs.userDataDir && Notification.isSupported()) {
           new Notification({

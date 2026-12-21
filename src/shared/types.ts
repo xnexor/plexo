@@ -612,6 +612,9 @@ export interface AppSettings {
   openAtLogin?: boolean
   /** Whether Plexo starts minimized to the system tray. */
   startMinimized?: boolean
+  /** Download notifications (complete/failure toasts and the tray notice).
+   * Unset: off — this personal build stays quiet unless turned on (babak.13). */
+  downloadNotifications?: boolean
 }
 
 /** bytes: MB/s. bits: Mbps, as internet plans and speed tests count them. */
@@ -650,6 +653,8 @@ export interface InitialState {
   noKeychain?: boolean
   openAtLogin?: boolean
   startMinimized?: boolean
+  /** Download notifications as saved; unset in the file reads as off. */
+  downloadNotifications: boolean
 }
 
 interface StartDownloadRequestBase {

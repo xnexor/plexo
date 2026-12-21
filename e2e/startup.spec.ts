@@ -129,6 +129,50 @@ test.describe('startup and minimized settings @smoke', () => {
     expect(resetSaved.startMinimized).toBe(false)
   })
 
+  test('download notifications default off, toggle in settings UI, and persist across relaunches', async ({
+    plexo,
+    dirs
+  }) => {
+    const initial = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(initial.downloadNotifications).toBe(false)
+
+    // An unrelated saved setting must survive the toggle (settings migration).
+    await plexo.api.updateSettings({ speedUnit: 'bits' })
+
+    const dialog = await openSettingsDialog(plexo)
+    const notificationsSwitch = dialog.getByRole('switch', {
+      name: 'Download notifications',
+      exact: true
+    })
+    await expect(notificationsSwitch).not.toBeChecked()
+    await notificationsSwitch.check()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(dialog).toBeHidden()
+
+    const settingsFile = join(dirs.userData, 'app-settings.json')
+    const saved = JSON.parse(await readFile(settingsFile, 'utf8'))
+    expect(saved.downloadNotifications).toBe(true)
+    expect(saved.speedUnit).toBe('bits')
+
+    await plexo.relaunch()
+    const relaunched = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(relaunched.downloadNotifications).toBe(true)
+    expect(relaunched.speedUnit).toBe('bits')
+
+    const reopened = await openSettingsDialog(plexo)
+    await expect(
+      reopened.getByRole('switch', { name: 'Download notifications', exact: true })
+    ).toBeChecked()
+    await reopened.getByRole('switch', { name: 'Download notifications', exact: true }).uncheck()
+    await reopened.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(reopened).toBeHidden()
+    expect(JSON.parse(await readFile(settingsFile, 'utf8')).downloadNotifications).toBe(false)
+
+    await plexo.relaunch()
+    const restored = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(restored.downloadNotifications).toBe(false)
+  })
+
   test('launching with --minimized keeps the window hidden unless a link is passed', async ({
     plexo
   }) => {

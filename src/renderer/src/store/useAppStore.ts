@@ -125,6 +125,8 @@ interface AppStore {
   setDefaultDestinationDir: (dir?: string) => void
   openAtLogin: boolean
   startMinimized: boolean
+  /** Persisted — download notifications; off unless turned on (babak.13). */
+  downloadNotifications: boolean
 }
 
 // Settings saved by the main process, read once before the first paint (see InitialState).
@@ -195,6 +197,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   destinationDir: initial.destinationDir ?? initial.downloadsDir,
   openAtLogin: initial.openAtLogin ?? false,
   startMinimized: initial.startMinimized ?? false,
+  downloadNotifications: initial.downloadNotifications,
 
   loadInterfaces: async () => {
     // A re-scan keeps showing the last result rather than flashing back to 'loading'.
