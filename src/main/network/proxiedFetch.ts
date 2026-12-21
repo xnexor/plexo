@@ -1,4 +1,3 @@
-import { loadSettings } from '../settings'
 import { StreamConnection } from './routes'
 
 /**
@@ -13,6 +12,9 @@ export async function fetchViaRoute(
   headers: Record<string, string>,
   timeoutMs: number
 ): Promise<{ status: number; body: AsyncIterable<Buffer>; destroy: () => void }> {
+  // Loaded lazily: settings pulls in Electron, and the pure parsers that import
+  // this module (NZB/torrent metadata) are unit-tested outside Electron.
+  const { loadSettings } = await import('../settings')
   const proxy = (await loadSettings()).proxy
   if (!proxy?.enabled) {
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })

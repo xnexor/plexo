@@ -28,7 +28,7 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   just what still needs downloading. Removing a finished download from
   history brings its item back. A **Select all** tick above the list
   selects every new item at once.
-- **One proxy route (babak.9).** Telegram (the main client and every download
+- **One proxy route (babak.9, fixed in babak.10).** Telegram (the main client and every download
   connection) and HTTP/NZB downloads all take a single configurable proxy —
   SOCKS5 `127.0.0.1:10808` (v2rayN's local inbound) by default, in
   _Settings → All downloads → Proxy_. With TUN off and Clear system proxy in
