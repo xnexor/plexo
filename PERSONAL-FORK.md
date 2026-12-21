@@ -27,7 +27,11 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   downloading or finished, and repeat copies of the same file, so it shows
   just what still needs downloading. Removing a finished download from
   history brings its item back. A **Select all** tick above the list
-  selects every new item at once.
+  selects every new item at once. Since babak.12 there is no _Load older_
+  button: opening the dialog (or Refresh) pages past the downloaded batches
+  by itself until the first 50 undownloaded items show, so the workflow is
+  batch by batch — download the shown 50, reopen, and the next undownloaded
+  50 is already there.
 - **One proxy route (babak.9, fixed in babak.10 and babak.11).** Telegram (the main client and every download
   connection) and HTTP/NZB downloads all take a single configurable proxy —
   SOCKS5 `127.0.0.1:10808` (v2rayN's local inbound) by default, in

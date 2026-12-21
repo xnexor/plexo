@@ -1,6 +1,12 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
 import { needsEnabledNetwork } from '@shared/proxy'
-import type { TelegramAuthState, TelegramMediaItem, TelegramMediaType } from '@shared/types'
+import type {
+  DownloadState,
+  FinishedDownload,
+  TelegramAuthState,
+  TelegramMediaItem,
+  TelegramMediaType
+} from '@shared/types'
 import { cn } from 'cn'
 import {
   Clapperboard,
@@ -371,11 +377,45 @@ function itemSize(item: TelegramMediaItem): string {
   return 'Photo'
 }
 
-/** Saved Messages' downloadable media: pages of it, oldest page last, each row ticked to be
- * downloaded. Starting them hands each to the manager, queue and all. Only new media shows:
- * anything already downloading or finished (by message, or by the same file name and size
- * forwarded again) and repeat copies within the list are hidden, so the list is just what
- * still needs downloading. Removing a finished download from history brings its item back. */
+/** How many new (not yet downloaded) items one load aims to show. A page from Telegram is
+ * 50 messages, downloaded ones included, so reaching 50 new can take several pages. */
+const NEW_ITEMS_PER_LOAD = 50
+/** Auto-paging's bound per load: 100 pages is 5,000 messages, far past any real backlog of
+ * downloaded batches; hitting it shows what was found; Refresh tries again. */
+const MAX_AUTO_PAGES = 100
+
+/** The items still needing a download: anything already downloading or finished (by message,
+ * or by the same file name and size forwarded again) and repeat copies within the list are
+ * hidden. Removing a finished download from history brings its item back. This one predicate
+ * both renders the list and tells auto-paging when it has reached undownloaded media. */
+function newMediaItems(
+  items: TelegramMediaItem[],
+  entries: readonly (FinishedDownload | DownloadState)[]
+): TelegramMediaItem[] {
+  const takenUrls = new Set<string>()
+  const takenFiles = new Set<string>()
+  for (const entry of entries) {
+    if (entry.kind !== 'telegram') continue
+    takenUrls.add(entry.url)
+    if (entry.totalBytes > 0) takenFiles.add(`${entry.fileName}\0${entry.totalBytes}`)
+  }
+  const seenFiles = new Set<string>()
+  return items.filter((item) => {
+    if (takenUrls.has(`telegram://saved-messages/${item.messageId}`)) return false
+    if (item.totalBytes <= 0) return true
+    const key = `${item.fileName}\0${item.totalBytes}`
+    if (takenFiles.has(key) || seenFiles.has(key)) return false
+    seenFiles.add(key)
+    return true
+  })
+}
+
+/** Saved Messages' downloadable media, each row ticked to be downloaded. Starting them hands
+ * each to the manager, queue and all. Only new media shows (see newMediaItems), and loading
+ * pages past the already-downloaded batches by itself until a full batch of new media is
+ * showing — opening the dialog lands on the first undownloaded batch — there is no Load older
+ * button to click through history with; download the batch, reopen, and the next
+ * undownloaded batch is there. */
 function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Element {
   const history = useAppStore((store) => store.history)
   const downloads = useAppStore((store) => store.downloads)
@@ -387,8 +427,6 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const loadInterfaces = useAppStore((store) => store.loadInterfaces)
 
   const [items, setItems] = useState<TelegramMediaItem[]>([])
-  const [nextOffsetId, setNextOffsetId] = useState<number | undefined>(undefined)
-  const [exhausted, setExhausted] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -401,39 +439,39 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     return () => clearInterval(interval)
   }, [])
 
-  const visibleItems = useMemo(() => {
-    const takenUrls = new Set<string>()
-    const takenFiles = new Set<string>()
-    for (const entry of [...history, ...Object.values(downloads)]) {
-      if (entry.kind !== 'telegram') continue
-      takenUrls.add(entry.url)
-      if (entry.totalBytes > 0) takenFiles.add(`${entry.fileName}\0${entry.totalBytes}`)
-    }
-    const seenFiles = new Set<string>()
-    return items.filter((item) => {
-      if (takenUrls.has(`telegram://saved-messages/${item.messageId}`)) return false
-      if (item.totalBytes <= 0) return true
-      const key = `${item.fileName}\0${item.totalBytes}`
-      if (takenFiles.has(key) || seenFiles.has(key)) return false
-      seenFiles.add(key)
-      return true
-    })
-  }, [items, history, downloads])
+  const visibleItems = useMemo(
+    () => newMediaItems(items, [...history, ...Object.values(downloads)]),
+    [items, history, downloads]
+  )
 
-  const loadPage = useCallback(async (olderThan?: number): Promise<void> => {
+  /** Loads the first NEW_ITEMS_PER_LOAD new items, paging past already-downloaded batches
+   * on its own (there is no Load older button: download the batch, reopen, and the next
+   * undownloaded batch loads the same way). Stops at the end of Saved Messages, a cursor
+   * that stops advancing, or MAX_AUTO_PAGES; pages already fetched stay listed if a later
+   * one fails. */
+  const loadPage = useCallback(async (): Promise<void> => {
     setLoading(true)
     setError(null)
+    const entries = [...history, ...Object.values(downloads)]
+    let collected: TelegramMediaItem[] = []
+    let cursor: number | undefined
     try {
-      const page = await window.plexo.telegramListMedia(olderThan)
-      setItems((previous) => (olderThan === undefined ? page.items : [...previous, ...page.items]))
-      setNextOffsetId(page.nextOffsetId)
-      setExhausted(page.exhausted)
+      for (let pages = 0; pages < MAX_AUTO_PAGES; pages++) {
+        const page = await window.plexo.telegramListMedia(cursor)
+        collected = [...collected, ...page.items]
+        setItems(collected)
+        if (newMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
+        const cursorStuck =
+          page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
+        if (page.exhausted || page.nextOffsetId === undefined || cursorStuck) break
+        cursor = page.nextOffsetId
+      }
     } catch (cause) {
       setError(describeError(cause))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [history, downloads])
 
   useEffect(() => {
     if (startedRef.current) return
@@ -597,18 +635,6 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           <p role="alert" className={cn('py-2 text-center', errorClass)}>
             {error}
           </p>
-        )}
-        {!loading && !exhausted && nextOffsetId !== undefined && (
-          <div className="flex justify-center py-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => void loadPage(nextOffsetId)}
-            >
-              Load older
-            </Button>
-          </div>
         )}
       </div>
       <div className="flex items-center gap-2 border-t-[0.5px] border-border px-5 py-3">

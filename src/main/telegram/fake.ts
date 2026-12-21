@@ -40,6 +40,24 @@ interface FakeFile {
   drops?: number
 }
 
+/** Generated Saved Messages for auto-paging tests (PLEXO_E2E_TELEGRAM_ITEMS): newest first,
+ * message ids stepping down as they get older, like the real chat. Names and sizes are
+ * unique per item, so the dialog's dedup hides exactly the ones a test seeds as finished. */
+function generatedMedia(count: number): FakeFile[] {
+  return Array.from({ length: count }, (_, index) => ({
+    messageId: 5000 - index,
+    type: 'video' as const,
+    name: `saved-${index}.mp4`,
+    mimeType: 'video/mp4',
+    size: 4096 + index,
+    seed: index + 1
+  }))
+}
+
+function fakeMedia(): FakeFile[] {
+  return testKnobs.telegramItems > 0 ? generatedMedia(testKnobs.telegramItems) : FAKE_MEDIA
+}
+
 const FAKE_MEDIA: FakeFile[] = [
   {
     messageId: 1,
@@ -201,8 +219,12 @@ export class FakeTelegramService implements TelegramServiceApi {
     })
   }
 
-  async listMediaPage(_offsetId?: number, _limit?: number): Promise<TelegramMediaPage> {
-    const items: TelegramMediaItem[] = FAKE_MEDIA.map((file) => ({
+  async listMediaPage(offsetId?: number, limit?: number): Promise<TelegramMediaPage> {
+    const count = Math.min(Math.max(limit ?? 50, 1), 100)
+    const older =
+      offsetId === undefined ? fakeMedia() : fakeMedia().filter((file) => file.messageId < offsetId)
+    const page = older.slice(0, count)
+    const items: TelegramMediaItem[] = page.map((file) => ({
       messageId: file.messageId,
       type: file.type,
       fileName: file.name,
@@ -211,7 +233,12 @@ export class FakeTelegramService implements TelegramServiceApi {
       ...(file.type === 'video' ? { width: 1280, height: 720 } : {}),
       date: Math.floor(Date.now() / 1000) - file.messageId * 3600
     }))
-    return { items, exhausted: true }
+    const exhausted = older.length <= count
+    return {
+      items,
+      ...(!exhausted && page.length > 0 ? { nextOffsetId: page[page.length - 1].messageId } : {}),
+      exhausted
+    }
   }
 
   async mediaInfo(messageId: number): Promise<{
@@ -220,7 +247,7 @@ export class FakeTelegramService implements TelegramServiceApi {
     mimeType: string
     mediaType: TelegramMediaType
   }> {
-    const file = FAKE_MEDIA.find((entry) => entry.messageId === messageId)
+    const file = fakeMedia().find((entry) => entry.messageId === messageId)
     if (!file) throw new Error("That message's media is gone from Saved Messages.")
     return {
       fileName: file.name,
@@ -231,7 +258,7 @@ export class FakeTelegramService implements TelegramServiceApi {
   }
 
   async fileSource(messageId: number): Promise<TelegramFileSource> {
-    const file = FAKE_MEDIA.find((entry) => entry.messageId === messageId)
+    const file = fakeMedia().find((entry) => entry.messageId === messageId)
     if (!file)
       throw new TelegramFileError('missing', "That message's media is gone from Saved Messages.")
     const source = new FakeFileSource(file)

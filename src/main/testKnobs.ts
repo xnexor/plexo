@@ -18,6 +18,10 @@ export const testKnobs = {
   telegramFake: env['PLEXO_E2E_TELEGRAM_FAKE'] === '1',
   /** Milliseconds the fake source's every chunk takes — a pause window for tests. */
   telegramDelayMs: positiveNumber('PLEXO_E2E_TELEGRAM_DELAY_MS', 0),
+  /** The fake lists this many generated Saved Messages items (newest first, paged by
+   * offsetId) instead of its usual three, so auto-paging past downloaded batches can be
+   * exercised. 0 keeps the usual three. */
+  telegramItems: positiveNumber('PLEXO_E2E_TELEGRAM_ITEMS', 0),
   /** Keeps the window off-screen so a test run doesn't pop windows up over the desktop. */
   hideWindow: env['PLEXO_E2E_HIDE_WINDOW'] === '1',
   blockBytes: positiveNumber('PLEXO_E2E_BLOCK_BYTES', 8 * 1024 * 1024),
