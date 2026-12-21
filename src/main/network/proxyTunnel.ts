@@ -7,6 +7,46 @@ const PROXY_CONNECT_TIMEOUT_MS = 15_000
 
 const abortError = (): DOMException => new DOMException('Aborted', 'AbortError')
 
+/**
+ * `host:port` as an HTTP authority (CONNECT target, Host header). An IPv6 literal must be
+ * bracketed — unbracketed, a proxy parses the address's own colons as the port separator
+ * and rejects the request (seen live: sing-box "invalid port ... after host" for Telegram
+ * DC IPv6 addresses, babak.14). Already-bracketed hosts pass through unchanged.
+ */
+export function proxyAuthority(host: string, port: number): string {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  return isIP(bare) === 6 ? `[${bare}]:${port}` : `${bare}:${port}`
+}
+
+/** The 16 bytes of an IPv6 literal (for a SOCKS5 ATYP 0x04 address), or undefined when
+ * the literal doesn't parse. Handles `::` compression and an embedded IPv4 tail. */
+export function ipv6Bytes(host: string): Buffer | undefined {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  if (isIP(bare) !== 6) return undefined
+  const [head, tail] = bare.split('::')
+  const groups = (part: string): number[] => {
+    if (part === '') return []
+    const out: number[] = []
+    for (const piece of part.split(':')) {
+      if (piece.includes('.')) {
+        const octets = piece.split('.').map(Number)
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3])
+      } else {
+        out.push(parseInt(piece, 16))
+      }
+    }
+    return out
+  }
+  const left = groups(head)
+  const right = tail === undefined ? [] : groups(tail)
+  const fill = 8 - left.length - right.length
+  if (fill < 0 || (tail === undefined && fill !== 0)) return undefined
+  const all = [...left, ...Array<number>(fill).fill(0), ...right]
+  const bytes = Buffer.alloc(16)
+  all.forEach((group, i) => bytes.writeUInt16BE(group, i * 2))
+  return bytes
+}
+
 /** Reads exactly `length` bytes from a socket, or rejects on error, close, timeout, or abort. */
 function readExactBytes(
   socket: Socket | TLSSocket,
@@ -259,7 +299,8 @@ async function connectHttpTunnel(
   proxySocket.setTimeout(PROXY_CONNECT_TIMEOUT_MS)
 
   // 3. Send HTTP CONNECT request
-  let connectRequest = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`
+  const authority = proxyAuthority(targetHost, targetPort)
+  let connectRequest = `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n`
   if (proxy.username) {
     const credentials = Buffer.from(`${proxy.username}:${proxy.password ?? ''}`).toString('base64')
     connectRequest += `Proxy-Authorization: Basic ${credentials}\r\n`
@@ -381,8 +422,12 @@ async function connectSocks5Tunnel(
     const parts = targetHost.split('.').map(Number)
     addrBuf = Buffer.from([0x01, ...parts])
   } else if (ipType === 6) {
-    socket.destroy()
-    throw new Error('IPv6 addresses are not supported through SOCKS5 in this version')
+    const bytes = ipv6Bytes(targetHost)
+    if (!bytes) {
+      socket.destroy()
+      throw new Error(`Invalid IPv6 address: ${targetHost}`)
+    }
+    addrBuf = Buffer.concat([Buffer.from([0x04]), bytes])
   } else {
     // SOCKS5h Domain name address (0x03)
     const hostBuf = Buffer.from(targetHost, 'utf-8')

@@ -15,6 +15,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { createProxyConnection } from '../network/proxyTunnel'
+import { isPasswordNeededError } from './authErrors'
 import { DEFAULT_PROXY } from '../../shared/proxy'
 import type { TelegramFileSource } from '../download/telegramTransfer'
 import { TelegramFileError } from '../download/telegramTransfer'
@@ -701,13 +702,11 @@ export class TelegramService implements TelegramServiceApi {
       await this.completeSignIn(client)
     } catch (error) {
       if (abort.signal.aborted) return
-      if (
-        /SESSION_PASSWORD_NEEDED/.test(
-          (error as { errorMessage?: string } | null)?.errorMessage ?? ''
-        )
-      ) {
+      if (isPasswordNeededError(error)) {
         // The scan went through and the account has two-step verification: the dialog asks
         // for its password, and CheckPassword finishes the sign-in as in the phone flow.
+        // GramJS reports this as a plain "Account has 2FA enabled." Error here, not as
+        // SESSION_PASSWORD_NEEDED — see authErrors.ts.
         this.auth = {
           ...this.auth,
           awaitingQr: false,
@@ -741,7 +740,7 @@ export class TelegramService implements TelegramServiceApi {
       await this.completeSignIn(client)
       void result
     } catch (error) {
-      if (/SESSION_PASSWORD_NEEDED/.test((error as { errorMessage?: string }).errorMessage ?? '')) {
+      if (isPasswordNeededError(error)) {
         this.auth = { ...this.auth, awaitingCode: false, awaitingPassword: true, error: undefined }
         this.onChange?.(this.authState())
         return

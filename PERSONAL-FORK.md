@@ -52,6 +52,12 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   failure toasts and the tray notice — are off unless turned on in
   _Settings → All downloads → Download notifications_. Turning them on
   restores the toasts, click-to-reveal included.
+- **QR sign-in with two-step verification (babak.14).** Scanning the QR for
+  an account with 2FA now moves on to the password step instead of stopping
+  on a red "Account has 2FA enabled." (GramJS rethrows that as a plain
+  Error, not SESSION_PASSWORD_NEEDED). HTTP CONNECT through the proxy also
+  brackets IPv6 targets, and SOCKS5 accepts IPv6 targets, so Telegram DC
+  IPv6 addresses connect instead of failing to parse at the proxy.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
   gives up; building a connection and locating the file are time-bounded, a
