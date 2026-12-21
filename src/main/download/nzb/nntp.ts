@@ -316,15 +316,16 @@ export async function testUsenetServer(
   // The saved selection (Settings and New download share it) says which networks a
   // download may use; a network it never covered starts off once a selection is saved.
   const candidates = available.filter((iface) => isNetworkEnabled(preferences, iface.id))
+  const proxied = proxy?.enabled === true
   if (available.length === 0) throw new Error('No network is connected.')
-  if (candidates.length === 0) {
+  // With the proxy route on, no network needs to be on (babak.11): any present
+  // network is only attribution. Direct, all off still stops the test.
+  if (candidates.length === 0 && !proxied) {
     throw new Error('All networks are off — turn one on in Settings.')
   }
   const timeoutMs = Math.min(testKnobs.connectTimeoutMs, testKnobs.stallTimeoutMs)
   // Nothing aborts a test: every step has its own deadline, as a download's do.
   const signal = new AbortController().signal
-
-  const proxied = proxy?.enabled === true
   // Through the proxy the name resolves at the far end; any present network will do
   // as attribution, and a missing TUN card doesn't matter.
   const iface = proxied

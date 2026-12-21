@@ -433,6 +433,49 @@ test.describe('NZB downloads', () => {
     }
   })
 
+  test('downloads and the server test run with every network off, through the proxy', async ({
+    plexo
+  }) => {
+    // babak.11: all networks off in Settings must not block an NZB while the
+    // proxy route is on; with the proxy off the server test says so again.
+    const server = await newsServer()
+    await useServer(plexo, server, { connections: 2 })
+    const { targets, port, close } = await socksProxy()
+    try {
+      const interfaces = await plexo.api.listInterfaces()
+      await plexo.api.updateSettings({
+        proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port },
+        networkPreferences: Object.fromEntries(interfaces.map((iface) => [iface.id, { off: true }]))
+      })
+      await plexo.api.testUsenetServer({
+        host: '127.0.0.1',
+        port: server.port,
+        tls: false,
+        username: '',
+        connections: 2
+      })
+      await plexo.start(await nzbOnDisk(server), server.expectedSha(), { networks: [] })
+      await plexo.waitForNzbStatus('completed', 30_000)
+      expect(targets.length).toBeGreaterThan(0)
+      expect(new Set(targets)).toEqual(new Set([`127.0.0.1:${server.port}`]))
+
+      await plexo.api.updateSettings({
+        proxy: { enabled: false, type: 'socks5', host: '127.0.0.1', port }
+      })
+      await expect(
+        plexo.api.testUsenetServer({
+          host: '127.0.0.1',
+          port: server.port,
+          tls: false,
+          username: '',
+          connections: 2
+        })
+      ).rejects.toThrow(/All networks are off/)
+    } finally {
+      await close()
+    }
+  })
+
   test('the server test goes through the global proxy, as downloads do', async ({ plexo }) => {
     const server = await newsServer()
     await useServer(plexo, server, { connections: 2 })

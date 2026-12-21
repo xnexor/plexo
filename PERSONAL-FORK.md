@@ -28,7 +28,7 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   just what still needs downloading. Removing a finished download from
   history brings its item back. A **Select all** tick above the list
   selects every new item at once.
-- **One proxy route (babak.9, fixed in babak.10).** Telegram (the main client and every download
+- **One proxy route (babak.9, fixed in babak.10 and babak.11).** Telegram (the main client and every download
   connection) and HTTP/NZB downloads all take a single configurable proxy —
   SOCKS5 `127.0.0.1:10808` (v2rayN's local inbound) by default, in
   _Settings → All downloads → Proxy_. With TUN off and Clear system proxy in
@@ -37,7 +37,11 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   card. No interface binding anywhere. Turning the proxy off means direct
   connections, for use with TUN on. Per-network proxies from older versions are
   ignored; queue, Finished, folder and the Telegram session survive the upgrade.
-  Torrents are not proxied and still use every network left on. Photos, whose
+  Torrents are not proxied and still use every network left on. Since babak.11,
+  with the proxy on, every network may be off in Settings and Telegram/HTTP/NZB
+  downloads still start and keep running through the proxy (a present network is
+  only their label/limits carrier); torrents, and everything with the proxy off,
+  still need a network on. Photos, whose
   size Telegram does not say ahead of time, end on their short final chunk
   instead of failing with OFFSET_INVALID.
 - **Telegram connection drops recover.** A dropped or timed-out connection is

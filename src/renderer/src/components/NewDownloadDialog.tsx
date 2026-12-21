@@ -1,4 +1,5 @@
 import { isNetworkEnabled } from '@shared/networkPreferences'
+import { needsEnabledNetwork } from '@shared/proxy'
 import type { ProbeResult, UsenetServer } from '@shared/types'
 import { cn } from 'cn'
 import {
@@ -127,6 +128,7 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
   )
   const networkVisual = useNetworkVisuals()
   const networkPreferences = useAppStore((store) => store.networkPreferences)
+  const proxy = useAppStore((store) => store.proxy)
   const setNetworkPreference = useAppStore((store) => store.setNetworkPreference)
   const usage = useNetworkUsage(true)
   const formatSpeedLimit = useFormatSpeedLimit()
@@ -297,15 +299,19 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
         )
       : []
 
+  // With the proxy route on, HTTP/NZB need no network left on (the manager attributes
+  // them to a present network as label/limits carrier); a torrent is never proxied and
+  // still needs one, as does everything with the proxy off. A batch may mix kinds:
+  // under the proxy it starts, and any torrent in it fails on its own, reported.
+  const networkOk =
+    selectedInterfaceIds.length > 0 ||
+    (isBatch ? proxy.enabled : ready !== null && !needsEnabledNetwork(ready.kind, proxy))
   const canStart = isBatch
-    ? parsedLinks.links.length > 0 &&
-      selectedInterfaceIds.length > 0 &&
-      Boolean(destinationDir) &&
-      !starting
+    ? parsedLinks.links.length > 0 && networkOk && Boolean(destinationDir) && !starting
     : probe.status === 'ready' &&
       (!torrent || chosenFiles.length > 0) &&
       (!nzb || !!server) &&
-      selectedInterfaceIds.length > 0 &&
+      networkOk &&
       Boolean(destinationDir) &&
       !hasInsufficientSpace &&
       !starting
@@ -925,15 +931,20 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
           </div>
         )}
 
-        {interfaces.length > 0 && pickedIds.length === 0 && usedUpPick.length === 0 && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-danger)]"
-          >
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            All networks are off — turn one on above, or in Settings, to download.
-          </div>
-        )}
+        {interfaces.length > 0 &&
+          pickedIds.length === 0 &&
+          usedUpPick.length === 0 &&
+          (!proxy.enabled || torrent) && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-danger)]"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              {torrent && proxy.enabled
+                ? 'Torrents aren’t proxied — turn a network on above, or in Settings, to download.'
+                : 'All networks are off — turn one on above, or in Settings, to download.'}
+            </div>
+          )}
         {subnetConflict && (
           <div className="flex items-start gap-2 text-[12px] leading-snug text-[var(--color-usb-text)]">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

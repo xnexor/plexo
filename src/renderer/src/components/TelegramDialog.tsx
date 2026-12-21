@@ -1,4 +1,5 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
+import { needsEnabledNetwork } from '@shared/proxy'
 import type { TelegramAuthState, TelegramMediaItem, TelegramMediaType } from '@shared/types'
 import { cn } from 'cn'
 import {
@@ -382,6 +383,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const setDestinationDir = useAppStore((store) => store.setDestinationDir)
   const interfaces = useAppStore((store) => store.interfaces)
   const networkPreferences = useAppStore((store) => store.networkPreferences)
+  const proxy = useAppStore((store) => store.proxy)
   const loadInterfaces = useAppStore((store) => store.loadInterfaces)
 
   const [items, setItems] = useState<TelegramMediaItem[]>([])
@@ -450,12 +452,14 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     setStarting(true)
     // Honour the saved network selection (Settings and New download share it), like New
     // download does; Telegram downloads used to silently re-enable every detected
-    // interface. All off means none start — never a silent fall back to every network.
+    // interface. With the proxy route on no network needs to be on — the manager
+    // attributes the download to a present network as its label/limits carrier.
+    // Direct (proxy off), all off still means none start.
     const interfaceIds = enabledNetworkIds(
       networkPreferences,
       interfaces.map((iface) => iface.id)
     )
-    if (interfaceIds.length === 0) {
+    if (interfaceIds.length === 0 && needsEnabledNetwork('telegram', proxy)) {
       setStarting(false)
       setError('All networks are off — turn one on in Settings to download.')
       return
@@ -492,6 +496,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const picked = visibleItems.filter((item) => selected.has(item.messageId))
   const pickedBytes = picked.reduce((sum, item) => sum + item.totalBytes, 0)
   const noNetworks =
+    needsEnabledNetwork('telegram', proxy) &&
     interfaces.length > 0 &&
     enabledNetworkIds(
       networkPreferences,

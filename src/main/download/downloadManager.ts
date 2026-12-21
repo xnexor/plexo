@@ -57,6 +57,7 @@ import {
   DEFAULT_TELEGRAM_READER_COUNT,
   type TelegramReaderCount
 } from '../../shared/telegramReaders'
+import { needsEnabledNetwork } from '../../shared/proxy'
 import { Limits } from '../network/limits'
 import { tMain } from '../i18n'
 import { defaultProxy, loadSettings } from '../settings'
@@ -636,19 +637,31 @@ export class DownloadManager {
       for (const runtime of this.runtimes.values()) {
         const { status } = runtime.state
         if (status !== 'downloading' && status !== 'paused' && status !== 'queued') continue
+        const carrier = runtime.state.networks.find((network) => network.enabled)
         if (!applyNetworkSelection(runtime.state.networks, this.networkPreferences)) continue
         changed.push(runtime)
+        // The proxy is the route (babak.11): turning every network off in Settings
+        // must not pause a Telegram/HTTP/NZB download. Its carrier stays on as the
+        // label/limits network, labelled Proxy; torrents and direct mode keep the
+        // old rule below.
+        const proxied = !needsEnabledNetwork(runtime.kind, this.proxy)
+        if (proxied && !runtime.state.networks.some((network) => network.enabled)) {
+          if (carrier) carrier.enabled = true
+          else this.normalizeSingleRoute(runtime)
+        }
         const anyEnabled = runtime.state.networks.some((network) => network.enabled)
         if (!anyEnabled) {
           runtime.lastSwitchedOff = [...switchedOff][0] ?? runtime.lastSwitchedOff
         }
         if (status === 'downloading') {
-          // Readers/streams on a network just switched off stop now; replacements land
-          // on an enabled network through reconcile.
-          runtime.transfer.wake(
-            (id) => switchedOff.has(id),
-            (id) => switchedOff.has(id)
-          )
+          if (!proxied) {
+            // Readers/streams on a network just switched off stop now; replacements land
+            // on an enabled network through reconcile.
+            runtime.transfer.wake(
+              (id) => switchedOff.has(id),
+              (id) => switchedOff.has(id)
+            )
+          }
           if (!anyEnabled) {
             runtime.pausedForNoNetwork = true
             await this.pause(runtime.state.id)
@@ -1339,9 +1352,10 @@ export class DownloadManager {
 
     const available = await this.networks.refresh()
     let selected = available.filter((iface) => requestPayload.interfaceIds.includes(iface.id))
-    if (selected.length === 0 && this.proxy.enabled && requestPayload.kind !== 'torrent') {
-      // The route is the proxy, not a card: a selection naming only a TUN that is
-      // gone (TUN off) still starts, attributed to the first network present.
+    if (selected.length === 0 && !needsEnabledNetwork(requestPayload.kind, this.proxy)) {
+      // The route is the proxy, not a card: no network selected (all off in
+      // Settings), or a selection naming only a TUN that is gone (TUN off), still
+      // starts, attributed to the first network present as label/limits carrier.
       selected = available.slice(0, 1)
     }
     if (selected.length === 0) {
@@ -1528,10 +1542,14 @@ export class DownloadManager {
     if (!server) throw new Error('Set up a news server to download from Usenet.')
     if (!server.enabled) throw new Error(USENET_OFF)
     const nzb = parseNzb(nzbFile)
-    const usable = compatibleInterfaces(
-      selected,
-      await resolveTargetWithin(server.host, testKnobs.stallTimeoutMs)
-    )
+    // Through the proxy the name resolves at the far end; no local route to check,
+    // as with HTTP. Direct, only networks that can reach the server are usable.
+    const usable = this.proxy.enabled
+      ? selected
+      : compatibleInterfaces(
+          selected,
+          await resolveTargetWithin(server.host, testKnobs.stallTimeoutMs)
+        )
     if (usable.length === 0) throw new NoCompatibleRouteError(server.host)
     const blocks = planSegments(nzb)
     const totalBytes = blocks.reduce(
@@ -1903,7 +1921,13 @@ export class DownloadManager {
       return
     const { networks } = runtime.state
     // Switched back on, then off again while the paused run wound down: it stays paused.
-    if (byNetwork && !networks.some((network) => network.enabled)) return
+    // Proxy-routed downloads need no network on, so they resume regardless.
+    if (
+      byNetwork &&
+      needsEnabledNetwork(runtime.kind, this.proxy) &&
+      !networks.some((network) => network.enabled)
+    )
+      return
 
     if (this.runningCount() >= this.downloadsAtOnce || !this.scheduleAllowsDownloads()) {
       // Asked for by name, so it goes next.
@@ -1950,6 +1974,9 @@ export class DownloadManager {
         networks.find(allowed)
       if (again) again.enabled = true
     }
+    // Proxy-routed with every network off in Settings: the first network present
+    // becomes the label/limits carrier and the download runs over the proxy.
+    this.normalizeSingleRoute(runtime)
     // A network that had failed, or couldn't get through, gets another go.
     for (const network of runtime.state.networks) {
       if (network.status === 'failed' || network.status === 'unreachable') {
@@ -2014,7 +2041,9 @@ export class DownloadManager {
     }
     network.enabled = enabled
     if (!enabled) runtime.lastSwitchedOff = network.id
-    if (wasLast && status === 'downloading') {
+    // Proxy-routed (babak.11): the network is only the label/limits carrier, so
+    // switching the last one off doesn't pause — reconcile keeps a carrier on.
+    if (wasLast && status === 'downloading' && needsEnabledNetwork(runtime.kind, this.proxy)) {
       runtime.pausedForNoNetwork = true
       await this.pause(id)
       // Not paused after all (it was already publishing): nothing for a network to resume.

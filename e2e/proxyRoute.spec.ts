@@ -7,7 +7,7 @@ import {
   type Socket
 } from 'node:net'
 import { PromisedNetSockets } from 'telegram/extensions'
-import { DEFAULT_PROXY } from '../src/shared/proxy'
+import { DEFAULT_PROXY, needsEnabledNetwork } from '../src/shared/proxy'
 import type { ProxyConfig } from '../src/shared/types'
 import { createProxyConnection } from '../src/main/network/proxyTunnel'
 import { StreamConnection } from '../src/main/network/routes'
@@ -104,6 +104,18 @@ test.describe('the one proxy route @smoke', () => {
       host: '127.0.0.1',
       port: 10808
     })
+  })
+
+  test('only torrents and direct mode need a network left on (babak.11)', () => {
+    const on = { enabled: true }
+    const off = { enabled: false }
+    for (const kind of ['telegram', 'http', 'nzb'] as const) {
+      expect(needsEnabledNetwork(kind, on)).toBe(false)
+      expect(needsEnabledNetwork(kind, off)).toBe(true)
+      expect(needsEnabledNetwork(kind, undefined)).toBe(true)
+    }
+    expect(needsEnabledNetwork('torrent', on)).toBe(true)
+    expect(needsEnabledNetwork('torrent', off)).toBe(true)
   })
 
   test('a raw socket tunnels through SOCKS5 (the Telegram sender shape)', async () => {

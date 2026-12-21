@@ -10,6 +10,20 @@ export const DEFAULT_PROXY: ProxyConfig = {
   port: 10808
 }
 
+export type DownloadRouteKind = 'http' | 'telegram' | 'nzb' | 'torrent'
+
+/** Whether starting this kind of download needs a network left on. With the proxy
+ * route on, Telegram/HTTP/NZB need no network selection at all — the proxy is the
+ * route, and a present network is only the label/limits carrier (babak.11: all
+ * networks off in Settings must not block them). Torrents are never proxied, and
+ * with the proxy off everything goes direct, so those still need a network on. */
+export function needsEnabledNetwork(
+  kind: DownloadRouteKind,
+  proxy: Pick<ProxyConfig, 'enabled'> | undefined
+): boolean {
+  return kind === 'torrent' || !proxy?.enabled
+}
+
 type Endpoint = Pick<ProxyConfig, 'type' | 'host' | 'port' | 'username'>
 
 /** A host as typed, compared: an IPv6 address with or without its brackets, any case. */

@@ -474,8 +474,9 @@ function GeneralPage({
         <h4 className={headingClass}>Networks</h4>
         <p className={hintClass}>
           Downloads take one route — the proxy above, or direct when it is off — so only the first
-          network left on carries them; the rest is limits and labels. Torrents still use every
-          network left on.
+          network left on carries them; the rest is limits and labels. With the proxy on, none of
+          them needs to be on: Telegram and link downloads still go through the proxy. Torrents
+          still use every network left on.
         </p>
         {interfaces.length === 0 ? (
           <p className={hintClass}>No networks connected.</p>
@@ -514,11 +515,18 @@ function GeneralPage({
             })}
           </div>
         )}
-        {interfaces.length > 0 && enabledIds.length === 0 && (
-          <p role="alert" className="text-[12.5px] leading-snug text-[var(--color-danger)]">
-            All networks are off — downloads won’t start until you turn one on.
-          </p>
-        )}
+        {interfaces.length > 0 &&
+          enabledIds.length === 0 &&
+          (proxy.enabled ? (
+            <p className={hintClass}>
+              All networks are off — Telegram and link downloads still start through the proxy;
+              torrents need a network on.
+            </p>
+          ) : (
+            <p role="alert" className="text-[12.5px] leading-snug text-[var(--color-danger)]">
+              All networks are off — downloads won’t start until you turn one on.
+            </p>
+          ))}
       </section>
 
       <section className={sectionClass}>
