@@ -24,8 +24,8 @@ test.describe('telegram reader count @smoke', () => {
     for (const bad of [0, 7, 9, 32, '12', null, undefined, Number.NaN]) {
       expect(sanitizeTelegramReaderCount(bad)).toBeUndefined()
     }
-    expect(DEFAULT_TELEGRAM_READER_COUNT).toBe(8)
-    expect(telegramReaderPoolSize(undefined, 100, false)).toBe(8)
+    expect(DEFAULT_TELEGRAM_READER_COUNT).toBe(12)
+    expect(telegramReaderPoolSize(undefined, 100, false)).toBe(12)
     expect(telegramReaderPoolSize(4, 100, false)).toBe(4)
     expect(telegramReaderPoolSize(12, 100, false)).toBe(12)
     expect(telegramReaderPoolSize(16, 5, false)).toBe(5)

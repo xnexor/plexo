@@ -145,7 +145,7 @@ function attemptOrder(routes: NetworkRoute[], preferred: string | undefined): Ne
 }
 
 async function connectThroughProxy(
-  iface: NetworkInterfaceInfo,
+  iface: NetworkInterfaceInfo | undefined,
   host: string,
   port: number,
   secure: ((socket: Socket) => Socket) | null,
@@ -155,10 +155,12 @@ async function connectThroughProxy(
 ): Promise<Socket> {
   if (signal.aborted) throw abortError()
 
+  // With the global proxy route the interface is only attribution: the socket to a
+  // loopback proxy needs no binding, and a missing TUN card must not stop it.
   const isProxyIpv6 = proxy.host.includes(':')
   const localAddress = isProxyIpv6
-    ? (iface.addresses.find((a) => a.family === 6)?.address ?? iface.addresses[0]?.address)
-    : (iface.addresses.find((a) => a.family === 4)?.address ?? iface.addresses[0]?.address)
+    ? (iface?.addresses.find((a) => a.family === 6)?.address ?? iface?.addresses[0]?.address)
+    : (iface?.addresses.find((a) => a.family === 4)?.address ?? iface?.addresses[0]?.address)
 
   const abortController = new AbortController()
   const onSignalAbort = (): void => abortController.abort()
@@ -176,7 +178,7 @@ async function connectThroughProxy(
       port,
       false,
       proxy,
-      iface.device,
+      iface?.device,
       abortController.signal
     )
     rawSocket = tunnel as Socket
@@ -238,7 +240,23 @@ async function connectThroughProxy(
     signal.removeEventListener('abort', onSignalAbort)
     if (signal.aborted) throw abortError()
     if (abortController.signal.aborted && !signal.aborted) {
-      throw asConnectionError(new Error('Connection stalled: proxy connection timed out'))
+      throw asConnectionError(
+        new Error(
+          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (timed out)`
+        )
+      )
+    }
+    if (
+      error instanceof Error &&
+      /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(error.message) &&
+      !/proxy/i.test(error.message)
+    ) {
+      throw asConnectionError(
+        new Error(
+          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (${error.message})`,
+          { cause: error }
+        )
+      )
     }
     throw asConnectionError(error)
   }
@@ -251,7 +269,7 @@ async function connectThroughProxy(
  * just like one that never connects.
  */
 async function connectOnInterface(
-  iface: NetworkInterfaceInfo,
+  iface: NetworkInterfaceInfo | undefined,
   host: string,
   port: number,
   secure: ((socket: Socket) => Socket) | null,
@@ -269,6 +287,7 @@ async function connectOnInterface(
     }
     return connectThroughProxy(iface, host, port, secure, timeoutMs, signal, proxy)
   }
+  if (!iface) throw asConnectionError(new Error('The network is not connected'))
 
   const deadline = Date.now() + timeoutMs
   const found = routesFor(iface, await resolveTargetWithin(host, timeoutMs, signal, resolveHost))
@@ -459,8 +478,9 @@ export class StreamConnection {
     this.timeoutMs = timeoutMs
     const open: Open = async (options, secure) => {
       const iface = network()
-      if (!iface) throw new Error('The network is not connected')
       const proxyConfig = proxy?.()
+      // The proxy route needs no interface (TUN off is the point); direct does.
+      if (!iface && !proxyConfig?.enabled) throw new Error('The network is not connected')
       return connectOnInterface(
         iface,
         options.host ?? '',

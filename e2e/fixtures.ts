@@ -153,6 +153,8 @@ export class PlexoApp {
             PLEXO_E2E_INTERFACES: interfacesEnv(NETWORKS),
             // Torrent tests find their peers from the link itself; a run never joins the real DHT.
             PLEXO_E2E_DHT: '0',
+            // No v2rayN in the suite: the default proxy route starts off (see testKnobs).
+            PLEXO_E2E_PROXY_DEFAULT: '0',
             ...this.extraEnv
           }
         })

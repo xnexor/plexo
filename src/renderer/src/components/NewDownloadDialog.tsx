@@ -824,8 +824,6 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
               const reached = isReached(iface.id)
               const preference = networkPreferences[iface.id]
               const speedLimit = preference?.speedLimit
-              const proxy = preference?.proxy
-              const isProxyActive = Boolean(proxy?.enabled && proxy.host)
               // What's worth knowing before it's picked: it can't be, or it's capped.
               const note = reached
                 ? 'Data limit reached'
@@ -880,41 +878,16 @@ function NewDownloadForm({ onDone }: { onDone: () => void }): React.JSX.Element 
                     interfaceId={iface.id}
                     interfaceKind={iface.kind}
                     osName={iface.displayName}
-                    defaultFocusProxy={true}
                     trigger={
                       <Button
                         type="button"
                         variant="ghost"
                         size="xs"
-                        aria-label={
-                          isProxyActive
-                            ? `Configure proxy (${proxy!.type.toUpperCase()}) or edit ${visual.name}`
-                            : `Configure proxy or edit ${visual.name}`
-                        }
-                        className={cn(
-                          'h-5 px-1.5 rounded-full text-muted-foreground hover:text-foreground shrink-0 gap-1 flex items-center font-mono text-[9px] uppercase tracking-[0.04em]',
-                          isProxyActive
-                            ? 'font-semibold text-foreground bg-foreground/10 hover:bg-foreground/15'
-                            : 'hover:bg-foreground/10'
-                        )}
+                        aria-label={`Edit ${visual.name}`}
+                        className="h-5 px-1.5 rounded-full text-muted-foreground hover:text-foreground shrink-0 flex items-center hover:bg-foreground/10"
                       >
-                        {isProxyActive ? (
-                          <>
-                            <span>PROXY · {proxy!.type}</span>
-                            <Pencil className="size-2.5 opacity-70" />
-                          </>
-                        ) : (
-                          <>
-                            <Pencil className="size-2.5 opacity-70" />
-                            <span className="capitalize font-sans text-[10.5px]">Proxy</span>
-                          </>
-                        )}
+                        <Pencil className="size-2.5 opacity-70" />
                       </Button>
-                    }
-                    tooltip={
-                      isProxyActive
-                        ? `Proxy active (${proxy!.type.toUpperCase()} · ${proxy!.host}:${proxy!.port}) — click to configure`
-                        : `Configure proxy or edit ${visual.name}`
                     }
                   />
                 </div>

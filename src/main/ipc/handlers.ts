@@ -42,9 +42,11 @@ import { NetworkMonitor } from '../network/interfaces'
 import {
   canSealPasswords,
   carryOverNetworkPreferences,
+  defaultProxy,
   loadLanguage,
   loadSettings,
   networkPreferencesForWindow,
+  proxyForWindow,
   saveSettings
 } from '../settings'
 import { autostart } from '../autostart'
@@ -131,10 +133,14 @@ export function registerIpcHandlers(
       window.webContents.send(IpcChannels.telegramAuthChanged, state)
     }
   }
-  void telegram.restore().catch((error) => {
-    reportFailure('telegram', error)
-    console.error('[plexo] telegram restore', error)
-  })
+  // The proxy route first, so a restored session connects through it (TUN may be off).
+  void loadSettings()
+    .then((settings) => telegram.setProxy(settings.proxy))
+    .then(() => telegram.restore())
+    .catch((error) => {
+      reportFailure('telegram', error)
+      console.error('[plexo] telegram restore', error)
+    })
   const manager = new DownloadManager(getWindow, networks, telegram)
   // Waking from sleep, the networks may have changed without a poll in between to see it.
   powerMonitor.on('resume', () => {
@@ -213,6 +219,7 @@ export function registerIpcHandlers(
         networkPreferences: networkPreferencesForWindow(settings.networkPreferences ?? {}),
         downloadsAtOnce: settings.downloadsAtOnce ?? DOWNLOADS_AT_ONCE.default,
         telegramReaderCount: settings.telegramReaderCount ?? DEFAULT_TELEGRAM_READER_COUNT,
+        proxy: proxyForWindow(settings.proxy),
         speedLimit: settings.speedLimit,
         slowMode: settings.slowMode ?? false,
         slowModeSpeed: settings.slowModeSpeed ?? DEFAULT_SLOW_MODE_SPEED,
@@ -234,6 +241,7 @@ export function registerIpcHandlers(
         networkPreferences: {},
         downloadsAtOnce: DOWNLOADS_AT_ONCE.default,
         telegramReaderCount: DEFAULT_TELEGRAM_READER_COUNT,
+        proxy: proxyForWindow(defaultProxy()),
         slowMode: false,
         slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
         speedUnit: 'bytes',
@@ -366,11 +374,16 @@ export function registerIpcHandlers(
     return server
   })
   handle('saveUsenetBackup', async (_event, input) => saveUsenetBackup(input))
-  // Over a network a download would use, with its proxy (see testUsenetServer).
+  // Over the route a download would use (see testUsenetServer).
   handle('testUsenetServer', async (_event, input, backup) => {
     const server = await serverFromInput(input, backup === true)
-    const preferences = (await loadSettings()).networkPreferences ?? {}
-    return testUsenetServer(server, await networks.refresh(), preferences)
+    const settings = await loadSettings()
+    return testUsenetServer(
+      server,
+      await networks.refresh(),
+      settings.networkPreferences ?? {},
+      settings.proxy
+    )
   })
 
   handle('updateState', () => updateState())

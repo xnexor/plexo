@@ -59,6 +59,8 @@ interface AppStore {
   downloadsAtOnce: number
   /** Persisted — Telegram connections per download: 4, 8, 12 or 16. */
   telegramReaderCount: TelegramReaderCount
+  /** Persisted — the one proxy route for Telegram/HTTP downloads (password never held). */
+  proxy: ProxyConfig
   /** Persisted — the speed limits (see AppSettings). */
   speedLimit: number | undefined
   slowMode: boolean
@@ -175,6 +177,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setSettingsPage: (settingsPage) => set({ settingsPage }),
   downloadsAtOnce: initial.downloadsAtOnce,
   telegramReaderCount: initial.telegramReaderCount,
+  proxy: initial.proxy,
   speedLimit: initial.speedLimit,
   slowMode: initial.slowMode,
   slowModeSpeed: initial.slowModeSpeed,

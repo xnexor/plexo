@@ -394,9 +394,8 @@ export function NetworkRow({
   const connections = group.transfer === 'http' ? group.streams : group.peers
   const isActive = networkActive(group)
   const hasError = group.status === 'failed'
-  const preference = useAppStore((store) => store.networkPreferences[group.id])
-  const proxy = preference?.proxy
-  const isProxyActive = Boolean(proxy?.enabled && proxy.host)
+  const proxy = useAppStore((store) => store.proxy)
+  const isProxyActive = Boolean(proxy.enabled && proxy.host && group.enabled)
   const rounded = Math.round(sharePercent)
   const shareLabel = group.bytesDownloaded === 0 ? '0%' : rounded === 0 ? '<1%' : `${rounded}%`
   const noun = group.transfer === 'torrent' ? 'peer' : usenet ? 'connection' : 'stream'
@@ -440,7 +439,7 @@ export function NetworkRow({
               text={visual.text}
               className="h-[15px] rounded-[3px] px-[5px] py-px font-mono text-[8.5px] font-semibold tracking-[0.06em] uppercase"
             >
-              PROXY · {proxy!.type}
+              PROXY · {proxy.type}
             </ColorBadge>
           )}
           {connections.length > 0 && (

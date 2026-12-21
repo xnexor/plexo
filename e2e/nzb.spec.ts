@@ -416,15 +416,13 @@ test.describe('NZB downloads', () => {
     )
   })
 
-  test('goes through the proxy set on the network', async ({ plexo }) => {
+  test('goes through the global proxy', async ({ plexo }) => {
     const server = await newsServer()
     await useServer(plexo, server, { connections: 2 })
     const { targets, port, close } = await socksProxy()
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
       await plexo.start(await nzbOnDisk(server), server.expectedSha())
       await plexo.waitForNzbStatus('completed', 30_000)
@@ -435,17 +433,13 @@ test.describe('NZB downloads', () => {
     }
   })
 
-  test('the server test goes through the proxy set on the network, as downloads do', async ({
-    plexo
-  }) => {
+  test('the server test goes through the global proxy, as downloads do', async ({ plexo }) => {
     const server = await newsServer()
     await useServer(plexo, server, { connections: 2 })
     const { targets, port, close } = await socksProxy()
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
       const input = { host: '127.0.0.1', port: server.port, tls: false, username: '' }
       await plexo.api.testUsenetServer({ ...input, connections: 2 })
@@ -469,9 +463,7 @@ test.describe('NZB downloads', () => {
     const { targets, port, close } = await httpProxy()
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { proxy: { enabled: true, type: 'http', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: true, type: 'http', host: '127.0.0.1', port }
       })
       await plexo.api.testUsenetServer({
         host: '127.0.0.1',
@@ -494,9 +486,7 @@ test.describe('NZB downloads', () => {
     const { targets, port, close } = await socksProxy({ refuse: true })
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
       await expect(
         plexo.api.testUsenetServer({
@@ -507,7 +497,7 @@ test.describe('NZB downloads', () => {
           connections: 2
         })
       ).rejects.toThrow(
-        /Couldn’t reach 127\.0\.0\.1 through the proxy set on a\. \(SOCKS5 .*Connection not allowed by ruleset\)/
+        /Couldn’t reach 127\.0\.0\.1 through the proxy\. \(SOCKS5 .*Connection not allowed by ruleset\)/
       )
       expect(targets).toEqual([`127.0.0.1:${server.port}`])
     } finally {
@@ -515,17 +505,12 @@ test.describe('NZB downloads', () => {
     }
   })
 
-  test('the server test skips a network left out of new downloads, and its proxy', async ({
-    plexo
-  }) => {
-    test.skip(!LAN_ADDRESS, 'needs a second local address')
+  test('the server test goes direct when the proxy is off', async ({ plexo }) => {
     const server = await newsServer()
     const { targets, port, close } = await socksProxy()
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { off: true, proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: false, type: 'socks5', host: '127.0.0.1', port }
       })
       await plexo.api.testUsenetServer({
         host: '127.0.0.1',
@@ -738,9 +723,7 @@ test.describe('Backup news server', () => {
     expect(done.backupError).toBeUndefined()
   })
 
-  test('through the proxy set on the network, the backup server is connected to as well', async ({
-    plexo
-  }) => {
+  test('through the global proxy, the backup server is connected to as well', async ({ plexo }) => {
     const main = await newsServer({ missing: lacking })
     const backup = await newsServer()
     await useServer(plexo, main, { connections: 2 })
@@ -748,9 +731,7 @@ test.describe('Backup news server', () => {
     const { targets, port, close } = await socksProxy()
     try {
       await plexo.api.updateSettings({
-        networkPreferences: {
-          a: { proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
-        }
+        proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
       await plexo.start(
         await nzbOnDisk(main),
@@ -878,7 +859,7 @@ test.describe('Backup news server', () => {
 /** Speed & data limits, on its Usenet page. */
 async function openUsenetPage(plexo: PlexoApp): Promise<Locator> {
   await plexo.page.getByRole('button', { name: /^\d+ networks?/ }).click()
-  await plexo.page.getByRole('button', { name: 'Speed & data limits', exact: true }).click()
+  await plexo.page.getByRole('button', { name: 'Settings — networks & limits' }).click()
   const dialog = plexo.page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: /^Usenet/ }).click()
   return dialog

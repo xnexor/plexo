@@ -28,11 +28,17 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   just what still needs downloading. Removing a finished download from
   history brings its item back. A **Select all** tick above the list
   selects every new item at once.
-- **Telegram downloads use every network.** Readers are spread across the
-  enabled networks and each Telegram connection is bound to its reader's
-  interface (IP_UNICAST_IF on Windows), instead of everything leaving by the
-  default route while the other networks sat at zero. Photos, whose size
-  Telegram does not say ahead of time, now end on their short final chunk
+- **One proxy route (babak.9).** Telegram (the main client and every download
+  connection) and HTTP/NZB downloads all take a single configurable proxy —
+  SOCKS5 `127.0.0.1:10808` (v2rayN's local inbound) by default, in
+  _Settings → All downloads → Proxy_. With TUN off and Clear system proxy in
+  v2rayN, only Plexo is tunneled and the rest of the computer, Iranian sites
+  included, stays direct; Saved Messages loads and downloads run without a TUN
+  card. No interface binding anywhere. Turning the proxy off means direct
+  connections, for use with TUN on. Per-network proxies from older versions are
+  ignored; queue, Finished, folder and the Telegram session survive the upgrade.
+  Torrents are not proxied and still use every network left on. Photos, whose
+  size Telegram does not say ahead of time, end on their short final chunk
   instead of failing with OFFSET_INVALID.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
@@ -64,13 +70,11 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   downloads already running or paused — a network switched off there stops being used
   by them too (what it already delivered stays credited to it), and switching one back
   on makes it available again without starting a new download.
-- **Telegram connections per download.** _Settings → All downloads_ picks 4, 8 (the
-  default), 12 or 16 Telegram readers per download, applied to running downloads too:
-  raising adds readers, lowering retires the extras with their progress kept. Whether
-  more connections help depends on Telegram's per-account speed cap, so it is a
-  setting to test, not a promise; 4 is the calm setting for fragile networks, where
-  eight readers across several tunnels saturated the links and stalled downloads at
-  a displayed 0 B/s. The speed meter averages over ten seconds for the same reason:
+- **Telegram connections per download.** _Settings → All downloads_ picks 4, 8, 12
+  (the default) or 16 Telegram readers per download, applied to running downloads
+  too: raising adds readers, lowering retires the extras with their progress kept.
+  12 is measured (2026-12-20: 8 gave ~1.2 MB/s, 12 ~1.6 MB/s, 16 no better); 4 is
+  the calm setting for fragile networks. The speed meter averages over ten seconds:
   1 MiB Telegram chunks over a high-latency tunnel land in bursts seconds apart, and
   a shorter window read 0 B/s between them while progress kept jumping.
 - **Default folder on Windows.** With an `E:` drive present, downloads fall

@@ -12,13 +12,14 @@ import QRCode from 'qrcode'
 import bigInt from 'big-integer'
 import { app, safeStorage } from 'electron'
 import { readFile, rm, writeFile } from 'node:fs/promises'
-import { networkInterfaces } from 'node:os'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
-import { connectFrom, deviceBindingSupported } from '../network/deviceBinding'
+import { createProxyConnection } from '../network/proxyTunnel'
+import { DEFAULT_PROXY } from '../../shared/proxy'
 import type { TelegramFileSource } from '../download/telegramTransfer'
 import { TelegramFileError } from '../download/telegramTransfer'
 import type {
+  ProxyConfig,
   TelegramAuthState,
   TelegramCredentials,
   TelegramMediaItem,
@@ -39,8 +40,9 @@ const STORE_PATH = (): string => join(app.getPath('userData'), 'telegram-auth.js
 const LIST_PAGE = 50
 
 /** Independent connections a download may open to its file's data center, all under the one
- * login — the shape of a fast download in Telegram's own desktop client. */
-const FILE_SENDER_POOL = 8
+ * login and all over the one proxy route — enough for the most readers Settings allows
+ * (16), so every reader holds its own connection. */
+const FILE_SENDER_POOL = 16
 
 /** Plexo's own api credentials, replaced into release builds at build time (see
  * electron.vite.config.ts). When present, signing in needs only a phone or the QR — the api
@@ -308,52 +310,35 @@ const isAuthLossError = (error: unknown): boolean =>
 
 /**
  * GramJS's PromisedNetSockets shape (connect/read/readExactly/readAll/write/close), but
- * the raw socket comes from connectFrom bound to one interface — on Windows the network
- * id is the adapter name (singbox_tun2), so IP_UNICAST_IF pins the connection to that
- * TUN. Without this every Telegram connection leaves by the OS default route and only
- * the first network ever carries bytes. A bind that cannot be made is an error, never a
- * silent fall back to the default route: the bytes would be credited to a network that
- * did not carry them.
+ * the raw socket is tunnelled through an HTTP/HTTPS proxy (proxyTunnel.ts) — GramJS's own
+ * proxy support covers SOCKS only, so SOCKS goes through GramJS itself and this class is
+ * only for the HTTP family. No interface binding anywhere: the one proxy route is the
+ * whole point (babak.9), so Telegram works with TUN off while the rest of the computer
+ * stays direct.
  */
-class BoundPromisedSocket {
+class ProxyPromisedSocket {
   private client: Socket | undefined
   private closed = true
   private stream = Buffer.alloc(0)
   private canRead: Promise<boolean> | undefined
   private resolveRead: ((value: boolean) => void) | undefined
 
-  constructor(
-    private readonly device: string,
-    private readonly proxy?: unknown
-  ) {}
+  constructor(private readonly proxy: ProxyConfig) {}
 
   async connect(port: number, ip: string): Promise<this> {
-    if (this.proxy) {
-      throw new TelegramFileError(
-        'network',
-        'Telegram downloads cannot bind to a network through a proxy.'
-      )
-    }
-    if (!(await deviceBindingSupported())) {
-      throw new TelegramFileError(
-        'network',
-        `Per-network binding is unavailable, so Telegram cannot use ${this.device}.`
-      )
-    }
-    const family = ip.includes(':') ? 'IPv6' : 'IPv4'
-    const localAddress = networkInterfaces()[this.device]?.find(
-      (address) => address.family === family && !address.internal
-    )?.address
-    if (!localAddress && process.platform === 'darwin') {
-      // macOS routes by source address alone; with none for this device there is
-      // nothing to bind with.
-      throw new TelegramFileError('network', `No ${family} address on ${this.device}.`)
-    }
     this.stream = Buffer.alloc(0)
     this.canRead = new Promise((resolve) => {
       this.resolveRead = resolve
     })
-    const socket = connectFrom(localAddress, ip, port, this.device)
+    const socket = (await createProxyConnection(
+      undefined,
+      ip,
+      port,
+      false,
+      this.proxy,
+      undefined,
+      AbortSignal.timeout(15_000)
+    )) as Socket
     this.client = socket
     this.closed = false
     socket.on('data', (message: Buffer) => {
@@ -364,11 +349,6 @@ class BoundPromisedSocket {
       this.closed = true
       this.resolveRead?.(false)
     })
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve)
-      socket.once('error', reject)
-    })
-    // After connecting, an error just closes the socket; reads then fail as closed.
     socket.on('error', () => {
       this.closed = true
       this.resolveRead?.(false)
@@ -423,8 +403,46 @@ class BoundPromisedSocket {
   }
 
   toString(): string {
-    return 'BoundPromisedSocket'
+    return 'ProxyPromisedSocket'
   }
+}
+
+/** The proxy as GramJS wants it, for the SOCKS family it speaks itself; undefined when
+ * the proxy is off or is HTTP(S) (that family goes through ProxyPromisedSocket). */
+function gramjsProxy(proxy: ProxyConfig): unknown {
+  if (!proxy.enabled || (proxy.type !== 'socks5' && proxy.type !== 'socks4')) return undefined
+  return {
+    ip: proxy.host,
+    port: proxy.port,
+    socksType: proxy.type === 'socks5' ? 5 : 4,
+    username: proxy.username,
+    password: proxy.password,
+    timeout: 15
+  }
+}
+
+/** The socket class for an HTTP(S) proxy, or undefined to leave GramJS its own. */
+function proxySocketClass(proxy: ProxyConfig): unknown {
+  if (!proxy.enabled || (proxy.type !== 'http' && proxy.type !== 'https')) return undefined
+  return class extends ProxyPromisedSocket {
+    constructor() {
+      super(proxy)
+    }
+  }
+}
+
+/** A connection failure with the proxy on, said plainly: v2rayN not running is the
+ * usual cause, and a bare ECONNREFUSED reads like Telegram is down. */
+function proxyError(proxy: ProxyConfig, cause: unknown): Error {
+  const message = describeError(cause)
+  if (!proxy.enabled) return cause instanceof Error ? cause : new Error(message)
+  if (/proxy/i.test(message) && message.includes(`${proxy.host}:${proxy.port}`)) {
+    return cause instanceof Error ? cause : new Error(message)
+  }
+  return new Error(
+    `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (${message})`,
+    { cause }
+  )
 }
 
 /** What the window's handlers and the download manager need of the Telegram service — one
@@ -433,6 +451,8 @@ export interface TelegramServiceApi {
   /** Set by registerIpcHandlers: pushes state changes to the window. */
   onChange: ((state: TelegramAuthState) => void) | undefined
   authState(): TelegramAuthState
+  /** The one proxy route, as Settings has it. A change rebuilds the main client. */
+  setProxy(proxy: ProxyConfig | undefined): Promise<void>
   restore(): Promise<void>
   startLogin(credentials: TelegramCredentials): Promise<void>
   startQrLogin(): Promise<void>
@@ -450,6 +470,8 @@ export interface TelegramServiceApi {
 }
 
 export class TelegramService implements TelegramServiceApi {
+  /** The one route to Telegram: the global proxy, or direct when it's off. */
+  private proxy: ProxyConfig = { ...DEFAULT_PROXY }
   private client?: TelegramClient
   private credentials?: TelegramCredentials
   private phoneCodeHash?: string
@@ -469,6 +491,28 @@ export class TelegramService implements TelegramServiceApi {
 
   authState(): TelegramAuthState {
     return structuredClone(this.auth)
+  }
+
+  /** Takes up the proxy route from Settings. The main client is built with its route
+   * baked in, so a change while signed in rebuilds it from the same session; download
+   * senders read the route fresh each time they connect. */
+  async setProxy(proxy: ProxyConfig | undefined): Promise<void> {
+    const next = proxy ?? { ...DEFAULT_PROXY }
+    if (JSON.stringify(next) === JSON.stringify(this.proxy)) return
+    this.proxy = next
+    const client = this.client
+    if (!client || !this.auth.signedIn) return
+    const session = (client.session as StringSession).save()
+    this.client = undefined
+    await client.disconnect().catch(() => {})
+    try {
+      await this.openWithSession(session)
+      this.auth = { ...this.auth, error: undefined }
+    } catch (error) {
+      this.client = undefined
+      this.auth = { ...this.auth, signedIn: false, error: describeError(error) }
+    }
+    this.onChange?.(this.authState())
   }
 
   /** Reads the stored credentials and session and, if there is one, reconnects in the
@@ -506,26 +550,37 @@ export class TelegramService implements TelegramServiceApi {
         signedIn: true,
         userName: userNameOf(me)
       }
-    } catch {
-      // A dead session is a sign-in prompt, not an error.
+    } catch (error) {
+      // A dead session is a sign-in prompt, not an error; a proxy that isn't there
+      // (v2rayN not running yet) says so, and the session stays saved either way.
       this.client = undefined
+      if (this.proxy.enabled) this.auth = { ...this.auth, error: describeError(error) }
     }
     this.onChange?.(this.authState())
   }
 
   private async openWithSession(session: string): Promise<TelegramClient> {
     if (!this.credentials) throw new Error('Telegram credentials are missing.')
+    const proxy = this.proxy
     const client = new TelegramClient(
       new StringSession(session),
       this.credentials.apiId,
       this.credentials.apiHash,
       {
         connectionRetries: 3,
-        autoReconnect: true
+        autoReconnect: true,
+        // SOCKS through GramJS itself; HTTP(S) through ProxyPromisedSocket. Off: direct.
+        proxy: gramjsProxy(proxy) as never,
+        networkSocket: proxySocketClass(proxy) as never
       }
     )
     client.setLogLevel(LogLevel.ERROR)
-    await client.connect()
+    try {
+      await client.connect()
+    } catch (error) {
+      await client.disconnect().catch(() => {})
+      throw proxyError(proxy, error)
+    }
     this.client = client
     return client
   }
@@ -923,12 +978,9 @@ export class TelegramService implements TelegramServiceApi {
    * (on the first request), and refetched when Telegram says its reference went stale — which
    * it does within a day, so a paused download's resume rebuilds it rather than failing.
    *
-   * Chunks go through teleproto's media scheduler, which owns the download sessions: it
-   * spreads requests across several properly-registered connections per data center (hand
-   * rolled senders trip Telegram's duplicate-session protection and get the login killed),
-   * retries on its own, follows data-center migrations, and speaks CDN when the file lives
-   * there. Each reader's chunks go through connections bound to its own interface, so the
-   * enabled networks share the download instead of the default route taking it all. */
+   * Every connection — the main client's and each exported sender's — takes the one
+   * proxy route (or direct, when the proxy is off): no interface binding, so downloads
+   * work with TUN off while the rest of the computer stays direct. */
   async fileSource(messageId: number): Promise<TelegramFileSource> {
     // The returned source object's methods call back into the service through this.
     const authLoss = (): Promise<void> => this.authLoss()
@@ -957,8 +1009,8 @@ export class TelegramService implements TelegramServiceApi {
       owned: boolean
       load: number
     }
-    // One pool per interface: a connection bound to singbox_tun2 must never serve a
-    // chunk credited to singbox_tun3. The empty key is the unbound (default-route) pool.
+    // One pool for the one route: readers keep their network attribution in the
+    // transfer, but every connection here leaves the same way.
     const pools = new Map<string, Connection[]>()
     let sourceDisposed = false
 
@@ -977,8 +1029,9 @@ export class TelegramService implements TelegramServiceApi {
       guard: AbortSignal,
       interfaceId?: string
     ): Promise<Buffer> => {
-      const pool = pools.get(interfaceId ?? '') ?? []
-      pools.set(interfaceId ?? '', pool)
+      void interfaceId // attribution only; the route is the proxy either way
+      const pool = pools.get('') ?? []
+      pools.set('', pool)
       // A connection with nothing in flight takes the chunk without an await in between, so
       // simultaneous readers spread out instead of piling onto the same one.
       let entry: Connection | undefined
@@ -992,7 +1045,7 @@ export class TelegramService implements TelegramServiceApi {
       if (!entry || (entry.load >= 1 && pool.length < FILE_SENDER_POOL)) {
         // Building a connection is bounded by the same guard as the request: over a dead
         // main connection it used to hang here, outside any timeout, at zero speed.
-        const created = await raceSignal(this.createSender(located!.dcId, interfaceId), guard)
+        const created = await raceSignal(this.createSender(located!.dcId), guard)
         entry = { sender: created.sender, owned: created.owned, load: 0 }
         pool.push(entry)
       }
@@ -1129,15 +1182,10 @@ export class TelegramService implements TelegramServiceApi {
   /** One fresh connection to `dcId` under this login: a GramJS exported sender, connected and
    * authorized explicitly. The client's own connect helper is deliberately not used — it
    * writes the authorization handshake into a shared init object, so several connections
-   * created at once clobber each other's handshake (AUTH_BYTES_INVALID). With an
-   * interfaceId the connection is bound to that interface and a failure is a network
-   * error the reader retries — never the shared sender, which would leave by the default
-   * route while the bytes are credited to this interface. Without one, the old fall back
-   * to the client's shared pooled sender stands. */
-  private async createSender(
-    dcId: number,
-    interfaceId?: string
-  ): Promise<{ sender: MTProtoSender; owned: boolean }> {
+   * created at once clobber each other's handshake (AUTH_BYTES_INVALID). The connection
+   * takes the same proxy route as the main client; if building one fails, the client's
+   * shared pooled sender — same route — is the fallback. */
+  private async createSender(dcId: number): Promise<{ sender: MTProtoSender; owned: boolean }> {
     const client = await this.ready()
     const internals = client as unknown as {
       _createExportedSender(dcId: number): MTProtoSender
@@ -1164,22 +1212,17 @@ export class TelegramService implements TelegramServiceApi {
       // instead, as the client's own connect helper does.
       const hasKey = !!sender.authKey?.getKey()
       const dc = await client.getDC(dcId, hasKey)
-      const device = interfaceId || undefined
-      const socketClass = device
-        ? class extends BoundPromisedSocket {
-            constructor(proxy?: unknown) {
-              super(device as string, proxy)
-            }
-          }
-        : internals.networkSocket
+      const proxy = this.proxy
       const connection = new internals._connection({
         ip: dc.ipAddress,
         port: dc.port,
         dcId,
         loggers: internals._log,
-        proxy: internals._proxy,
+        // SOCKS: GramJS's socket speaks it from this. HTTP(S): the socket class
+        // tunnels itself and this stays undefined. Off: direct.
+        proxy: gramjsProxy(proxy),
         testServers: internals.testServers,
-        socket: socketClass
+        socket: proxySocketClass(proxy) ?? internals.networkSocket
       })
       // A connection attempt that hangs (an unreachable DC) must not hold the download; the
       // loser of the race is disconnected and the client's shared sender carries on instead.
@@ -1231,21 +1274,13 @@ export class TelegramService implements TelegramServiceApi {
       })
       return { sender, owned: true }
     } catch (cause) {
+      void cause // the shared sender's failure below is the one reported
       if (sender) void sender.disconnect().catch(() => {})
-      if (interfaceId) {
-        throw cause instanceof TelegramFileError
-          ? cause
-          : new TelegramFileError('network', describeError(cause), undefined, cause)
-      }
       try {
         return { sender: await internals.getSender(dcId), owned: false }
       } catch (fallbackCause) {
-        throw new TelegramFileError(
-          'network',
-          describeError(fallbackCause),
-          undefined,
-          fallbackCause
-        )
+        const error = proxyError(this.proxy, fallbackCause)
+        throw new TelegramFileError('network', error.message, undefined, error)
       }
     }
   }

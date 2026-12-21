@@ -591,8 +591,13 @@ export interface AppSettings {
   /** How many downloads run at once; the rest wait in the queue. */
   downloadsAtOnce?: number
   /** Telegram connections per download: 4, 8, 12 or 16 (see shared/telegramReaders).
-   * Unset: 8, the long-standing default. */
+   * Unset: 12, the measured default. */
   telegramReaderCount?: TelegramReaderCount
+  /** The one proxy route for Telegram and HTTP downloads (see shared/proxy).
+   * Unset: enabled, SOCKS5 127.0.0.1:10808 (v2rayN's local inbound). Disabled:
+   * direct connections, for use with TUN on. Per-network proxies from older
+   * versions (NetworkPreference.proxy) are ignored. */
+  proxy?: ProxyConfig
   /** Bytes a second every download together may take, over every network; unset: no limit. */
   speedLimit?: number
   /** While on, slowModeSpeed stands in for speedLimit: a one-click lower limit for calls. */
@@ -630,6 +635,8 @@ export interface InitialState {
   networkPreferences: NetworkPreferences
   downloadsAtOnce: number
   telegramReaderCount: TelegramReaderCount
+  /** The proxy route as saved (or the default), password never included. */
+  proxy: ProxyConfig
   speedLimit?: number
   slowMode: boolean
   slowModeSpeed: number

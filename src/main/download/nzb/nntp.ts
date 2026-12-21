@@ -1,6 +1,6 @@
 import type { Socket } from 'node:net'
 import { isNetworkEnabled } from '../../../shared/networkPreferences'
-import type { NetworkInterfaceInfo, NetworkPreferences } from '../../../shared/types'
+import type { NetworkInterfaceInfo, NetworkPreferences, ProxyConfig } from '../../../shared/types'
 import {
   asConnectionError,
   compatibleInterfaces,
@@ -298,8 +298,8 @@ function errorCode(error: unknown): string | undefined {
  * Connects to `server` and signs in, then says goodbye: what the server settings check before
  * they're used. Throws what went wrong, in words.
  *
- * It connects as a download would (see NzbTransfer.openSession): over one of the networks a new
- * download starts with, through that network's proxy when one is set, with TLS on top when the
+ * It connects as a download would (see NzbTransfer.openSession): over the one proxy
+ * route when it's on, else over one of the networks a new download starts with, with TLS on top when the
  * server wants it, and with the same timeouts. Otherwise the test could pass where downloads
  * fail, or the other way round: a proxy that turns the server away, or a network that is the
  * only way out. A download shares its connections over all of those networks; the test takes the
@@ -309,7 +309,8 @@ function errorCode(error: unknown): string | undefined {
 export async function testUsenetServer(
   server: NewsServerConfig,
   available: NetworkInterfaceInfo[],
-  preferences: NetworkPreferences
+  preferences: NetworkPreferences,
+  proxy?: ProxyConfig
 ): Promise<void> {
   const { host, port } = server
   // The saved selection (Settings and New download share it) says which networks a
@@ -323,14 +324,18 @@ export async function testUsenetServer(
   // Nothing aborts a test: every step has its own deadline, as a download's do.
   const signal = new AbortController().signal
 
-  const addresses = await resolveTargetWithin(host, timeoutMs, signal).catch(() => {
-    throw new Error(`Couldn’t find ${host}. Check the address.`)
-  })
-  const iface = compatibleInterfaces(candidates, addresses)[0]
-  if (!iface) throw new NoCompatibleRouteError(host)
-  const proxy = preferences[iface.id]?.proxy
   const proxied = proxy?.enabled === true
-  const name = preferences[iface.id]?.customName?.trim() || iface.displayName
+  // Through the proxy the name resolves at the far end; any present network will do
+  // as attribution, and a missing TUN card doesn't matter.
+  const iface = proxied
+    ? (candidates[0] ?? available[0])
+    : compatibleInterfaces(
+        candidates,
+        await resolveTargetWithin(host, timeoutMs, signal).catch(() => {
+          throw new Error(`Couldn’t find ${host}. Check the address.`)
+        })
+      )[0]
+  if (!iface) throw new NoCompatibleRouteError(host)
 
   const socket = await connectThrough(
     iface,
@@ -344,10 +349,9 @@ export async function testUsenetServer(
     // A refused connection or a missing host is the proxy's when there is one: what it said
     // is passed on as it said it.
     if (proxied) {
-      throw new Error(
-        `Couldn’t reach ${host} through the proxy set on ${name}. (${error.message})`,
-        { cause: error }
-      )
+      throw new Error(`Couldn’t reach ${host} through the proxy. (${error.message})`, {
+        cause: error
+      })
     }
     const code = errorCode(error)
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {

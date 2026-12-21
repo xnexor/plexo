@@ -40,7 +40,10 @@ export const testKnobs = {
   torrentDht: env['PLEXO_E2E_DHT'] !== '0',
   /** `PLEXO_E2E_DHT_BOOTSTRAP=127.0.0.1:9` starts the DHT from these nodes instead of the
    * internet's, so a test can have a DHT that reaches no one. */
-  torrentDhtBootstrap: env['PLEXO_E2E_DHT_BOOTSTRAP']?.split(',').filter(Boolean)
+  torrentDhtBootstrap: env['PLEXO_E2E_DHT_BOOTSTRAP']?.split(',').filter(Boolean),
+  /** The shipped default proxy (SOCKS5 127.0.0.1:10808) would send every test download
+   * at a v2rayN that isn't there: the suite turns it off, a proxy test turns it on. */
+  proxyDefaultEnabled: env['PLEXO_E2E_PROXY_DEFAULT'] !== '0'
 }
 
 /** `PLEXO_E2E_STREAMS=2` fixes how many streams each network runs and turns the automatic

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import type { NzbProbeResult, NzbSegmentState } from '../../../shared/types'
 import { STRIPPED_FROM_NAMES } from '../torrent/paths'
+import { fetchViaRoute } from '../../network/proxiedFetch'
 
 /** An NZB is a list of message IDs; a few MB for even a large release, and 64 MB lists about
  * 500 GB of articles. A file or link much larger than this isn't one. */
@@ -439,12 +440,9 @@ export async function sniffXml(
   timeoutMs: number,
   headers: Record<string, string>
 ): Promise<string> {
-  const stop = new AbortController()
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)])
-  })
-  if (!response.ok || !response.body) {
+  const response = await fetchViaRoute(url, headers, timeoutMs)
+  if (response.status < 200 || response.status >= 300) {
+    response.destroy()
     throw new Error(`Server responded with status ${response.status}`)
   }
   const chunks: Uint8Array[] = []
@@ -456,7 +454,7 @@ export async function sniffXml(
       if (total >= SNIFF_BYTES) break
     }
   } finally {
-    stop.abort()
+    response.destroy()
   }
   return Buffer.concat(chunks).subarray(0, SNIFF_BYTES).toString('utf8')
 }
@@ -481,16 +479,20 @@ export async function downloadNzbFile(
   timeoutMs: number,
   headers: Record<string, string>
 ): Promise<Uint8Array> {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
-  if (!response.ok || !response.body) {
-    throw new Error(`Server responded with status ${response.status}`)
+  const response = await fetchViaRoute(url, headers, timeoutMs)
+  try {
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Server responded with status ${response.status}`)
+    }
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for await (const chunk of response.body) {
+      total += chunk.length
+      if (total > MAX_NZB_FILE_BYTES) throw new Error(TOO_LARGE)
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  } finally {
+    response.destroy()
   }
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for await (const chunk of response.body) {
-    total += chunk.length
-    if (total > MAX_NZB_FILE_BYTES) throw new Error(TOO_LARGE)
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
 }

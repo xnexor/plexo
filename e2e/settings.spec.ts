@@ -287,7 +287,7 @@ test.describe('pinned default download location & settings preferences', () => {
     await plexo.page.keyboard.press('Escape')
   })
 
-  test('Telegram connections per download defaults to 8, saves 12 and survives a relaunch', async ({
+  test('Telegram connections per download defaults to 12, saves 8 and survives a relaunch', async ({
     plexo,
     dirs
   }) => {
@@ -295,15 +295,15 @@ test.describe('pinned default download location & settings preferences', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     const group = dialog.getByRole('group', { name: 'Telegram connections per download' })
-    await expect(group.getByRole('button', { name: '8 connections' })).toHaveAttribute(
+    await expect(group.getByRole('button', { name: '12 connections' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    await group.getByRole('button', { name: '12 connections' }).click()
+    await group.getByRole('button', { name: '8 connections' }).click()
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog).toBeHidden()
     const saved = JSON.parse(await readFile(join(dirs.userData, 'app-settings.json'), 'utf8'))
-    expect(saved.telegramReaderCount).toBe(12)
+    expect(saved.telegramReaderCount).toBe(8)
 
     await plexo.relaunch()
     await plexo.page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -311,7 +311,7 @@ test.describe('pinned default download location & settings preferences', () => {
     await expect(
       dialogAfter
         .getByRole('group', { name: 'Telegram connections per download' })
-        .getByRole('button', { name: '12 connections' })
+        .getByRole('button', { name: '8 connections' })
     ).toHaveAttribute('aria-pressed', 'true')
     await dialogAfter.getByRole('button', { name: 'Cancel' }).click()
 

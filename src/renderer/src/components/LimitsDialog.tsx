@@ -19,8 +19,10 @@ import {
   type AppSettings,
   type DataLimitPeriod,
   type NetworkPreference,
+  type ProxyType,
   type UsenetServer
 } from '@shared/types'
+import { DEFAULT_PROXY, sameProxyEndpoint } from '@shared/proxy'
 import { ChevronDown, Minus, Plus } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -66,6 +68,7 @@ type Draft = Pick<
   | 'slowModeSpeed'
   | 'downloadsAtOnce'
   | 'telegramReaderCount'
+  | 'proxy'
   | 'networkPreferences'
   | 'downloadSchedule'
   | 'defaultDestinationDir'
@@ -82,6 +85,7 @@ const GENERAL_DEFAULTS = {
   slowModeSpeed: DEFAULT_SLOW_MODE_SPEED,
   downloadsAtOnce: DOWNLOADS_AT_ONCE.default,
   telegramReaderCount: DEFAULT_TELEGRAM_READER_COUNT,
+  proxy: DEFAULT_PROXY,
   defaultDestinationDir: undefined
 } satisfies Partial<Draft>
 
@@ -297,6 +301,7 @@ function GeneralPage({
     slowModeSpeed,
     downloadsAtOnce,
     telegramReaderCount,
+    proxy,
     openAtLogin,
     startMinimized,
     language
@@ -361,10 +366,116 @@ function GeneralPage({
       </section>
 
       <section className={sectionClass}>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h4 className={headingClass}>Proxy</h4>
+            <p className={hintClass}>
+              The one route Telegram and link downloads take. With v2rayN running, TUN off and Clear
+              system proxy, only Plexo is tunneled and everything else — Iranian sites included —
+              stays direct. Off: direct connections, for use with TUN on.
+            </p>
+          </div>
+          <Switch
+            checked={proxy.enabled}
+            aria-label="Use proxy for downloads"
+            onCheckedChange={(enabled) => change({ proxy: { ...proxy, enabled } })}
+          />
+        </div>
+        {proxy.enabled && (
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ToggleGroup
+                value={[proxy.type]}
+                onValueChange={(values) => {
+                  const type = values[0] as ProxyType
+                  if (type) change({ proxy: { ...proxy, type } })
+                }}
+                aria-label="Proxy type"
+                variant="pill"
+                size="sm"
+                spacing={1}
+                className="w-fit"
+              >
+                {(['socks5', 'http', 'https', 'socks4'] as ProxyType[]).map((type) => (
+                  <ToggleGroupItem key={type} value={type} aria-label={type.toUpperCase()}>
+                    {type.toUpperCase()}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+            <div className="flex flex-wrap items-end gap-2.5">
+              <label className="flex flex-col gap-1 text-[12px]">
+                Host
+                <Input
+                  aria-label="Proxy host"
+                  value={proxy.host}
+                  onChange={(event) => change({ proxy: { ...proxy, host: event.target.value } })}
+                  className="w-36 font-mono"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[12px]">
+                Port
+                <Input
+                  aria-label="Proxy port"
+                  inputMode="numeric"
+                  value={String(proxy.port)}
+                  onChange={(event) => {
+                    const port = Number(event.target.value)
+                    change({
+                      proxy: { ...proxy, port: Number.isInteger(port) ? port : 0 }
+                    })
+                  }}
+                  className="w-24 font-mono"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[12px]">
+                User (optional)
+                <Input
+                  aria-label="Proxy username"
+                  value={proxy.username ?? ''}
+                  onChange={(event) =>
+                    change({
+                      proxy: { ...proxy, username: event.target.value || undefined }
+                    })
+                  }
+                  className="w-32"
+                  autoComplete="off"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[12px]">
+                Password (optional)
+                <Input
+                  aria-label="Proxy password"
+                  type="password"
+                  value={proxy.password ?? ''}
+                  placeholder={
+                    proxy.hasPassword && sameProxyEndpoint(useAppStore.getState().proxy, proxy)
+                      ? 'Saved'
+                      : '••••••••'
+                  }
+                  onChange={(event) =>
+                    change({ proxy: { ...proxy, password: event.target.value } })
+                  }
+                  className="w-32"
+                  autoComplete="off"
+                />
+              </label>
+            </div>
+            {(!proxy.host.trim() || proxy.port < 1 || proxy.port > 65535) && (
+              <p role="alert" className="text-[12.5px] leading-snug text-[var(--color-danger)]">
+                Enter a proxy host and a port between 1 and 65535, or turn the proxy off.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className={sectionClass}>
         <h4 className={headingClass}>Networks</h4>
         <p className={hintClass}>
-          Which networks downloads may use, Telegram downloads included. The same selection New
-          download starts from; a network that appears later starts off until you turn it on here.
+          Downloads take one route — the proxy above, or direct when it is off — so only the first
+          network left on carries them; the rest is limits and labels. Torrents still use every
+          network left on.
         </p>
         {interfaces.length === 0 ? (
           <p className={hintClass}>No networks connected.</p>
@@ -477,9 +588,9 @@ function GeneralPage({
       <section className={sectionClass}>
         <h4 className={headingClass}>Telegram connections per download</h4>
         <p className={hintClass}>
-          More connections may download faster, but Telegram may cap the speed of an account —
-          especially a non-Premium one. If 12 or 16 is no faster, go back to 8. On fragile networks,
-          4 is calmer and may stall less.
+          12 is the measured default over the proxy route; 16 was no faster. More connections may
+          still help on a faster line, but Telegram may cap a non-Premium account. On fragile
+          networks, 4 is calmer and may stall less.
         </p>
         <ToggleGroup
           value={[String(telegramReaderCount)]}
@@ -583,8 +694,9 @@ function GeneralPage({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset all downloads to defaults?</AlertDialogTitle>
             <AlertDialogDescription>
-              This resets total speed, slow mode, downloads at once, Telegram connections, default
-              download folder and the download schedule. Network limits stay unchanged.
+              This resets total speed, slow mode, downloads at once, Telegram connections, the
+              proxy, default download folder and the download schedule. Network limits stay
+              unchanged.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1072,6 +1184,7 @@ function LimitsEditor({
       slowModeSpeed,
       downloadsAtOnce,
       telegramReaderCount,
+      proxy,
       networkPreferences,
       downloadSchedule,
       defaultDestinationDir,
@@ -1085,6 +1198,7 @@ function LimitsEditor({
       slowModeSpeed,
       downloadsAtOnce,
       telegramReaderCount,
+      proxy,
       networkPreferences,
       downloadSchedule,
       defaultDestinationDir,
@@ -1115,7 +1229,11 @@ function LimitsEditor({
   }, [])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const valid = draft.downloadSchedule === undefined || validSchedule(draft.downloadSchedule)
+  const proxyValid =
+    !draft.proxy.enabled ||
+    (draft.proxy.host.trim() !== '' && draft.proxy.port >= 1 && draft.proxy.port <= 65535)
+  const valid =
+    proxyValid && (draft.downloadSchedule === undefined || validSchedule(draft.downloadSchedule))
   // Save one patch so the schedule and limits take effect together. Failed saves keep the draft.
   const save = async (): Promise<void> => {
     setSaving(true)
@@ -1129,6 +1247,7 @@ function LimitsEditor({
       patch.downloadsAtOnce = draft.downloadsAtOnce
     if (draft.telegramReaderCount !== store.telegramReaderCount)
       patch.telegramReaderCount = draft.telegramReaderCount
+    if (JSON.stringify(draft.proxy) !== JSON.stringify(store.proxy)) patch.proxy = draft.proxy
     if (draft.downloadSchedule !== store.downloadSchedule)
       patch.downloadSchedule = draft.downloadSchedule
     if (draft.defaultDestinationDir !== store.defaultDestinationDir) {
@@ -1157,7 +1276,21 @@ function LimitsEditor({
     try {
       await window.plexo.updateSettings(patch)
       if (patch.language) await changeRendererLanguage(patch.language)
-      useAppStore.setState(patch)
+      // The window never keeps the password: only that there is one.
+      const { proxy: savedProxy, ...rest } = patch
+      useAppStore.setState(rest)
+      if (savedProxy) {
+        const { password, ...shown } = savedProxy
+        useAppStore.setState({
+          proxy: {
+            ...shown,
+            hasPassword:
+              password === undefined
+                ? store.proxy.hasPassword === true && sameProxyEndpoint(store.proxy, savedProxy)
+                : password !== ''
+          }
+        })
+      }
       // Last, as switching off stops running NZBs: not done when the rest failed to save.
       if (usenet && usenetEnabled !== undefined && usenetEnabled !== usenet.enabled) {
         // The server as it is, every field kept. No password given: the saved one stays.

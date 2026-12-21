@@ -15,7 +15,8 @@ import { DEFAULT_DOWNLOAD_SCHEDULE, validSchedule } from '../shared/downloadSche
 import { isLocaleCode } from '../shared/i18n'
 import { carryOverDevicePreferences } from '../shared/networkPreferences'
 import { sanitizeTelegramReaderCount } from '../shared/telegramReaders'
-import { sameProxyEndpoint } from '../shared/proxy'
+import { DEFAULT_PROXY, sameProxyEndpoint } from '../shared/proxy'
+import { testKnobs } from './testKnobs'
 import { resolveMainLanguage } from './i18n'
 
 function settingsPath(): string {
@@ -37,6 +38,15 @@ type SavedProxy = ProxyConfig & { sealedPassword?: string }
 /** Proxy passwords by network id, when this computer has no keychain to seal them with: kept
  * until Plexo quits rather than written in the clear. */
 const inMemory = new Map<string, string>()
+
+/** The inMemory key for the one global proxy's password. */
+const GLOBAL_PROXY_ID = '__global_proxy__'
+
+/** The proxy route when nothing is saved: on, at v2rayN's local inbound. The e2e
+ * suite turns the default off (no v2rayN there); a packaged build ignores that. */
+export function defaultProxy(): ProxyConfig {
+  return { ...DEFAULT_PROXY, enabled: testKnobs.proxyDefaultEnabled }
+}
 
 /** As for the news server's password: never written in the clear, and on Linux without a
  * keyring (where safeStorage falls back to a fixed key), not written at all. */
@@ -139,9 +149,12 @@ function sealedFromClear({ password, ...proxy }: SavedProxy): SavedProxy {
 
 /** The settings as the file keeps them: no proxy password in the clear that can be sealed. */
 function passwordsSealed(settings: AppSettings): AppSettings {
-  return settings.networkPreferences
-    ? { ...settings, networkPreferences: mapProxies(settings.networkPreferences, sealedFromClear) }
-    : settings
+  const sealed: AppSettings = { ...settings }
+  if (sealed.networkPreferences) {
+    sealed.networkPreferences = mapProxies(sealed.networkPreferences, sealedFromClear)
+  }
+  if (sealed.proxy) sealed.proxy = sealedFromClear(sealed.proxy as SavedProxy)
+  return sealed
 }
 
 /** The networks as the window sends them, each proxy's password as the file will keep it: a new
@@ -190,6 +203,43 @@ function withSavedPasswords(
     result[id] = { ...value, proxy }
   }
   return result
+}
+
+/** The global proxy as the window sends it, with its saved password kept/sealed/cleared
+ * exactly as a per-network one is (see withSavedPasswords). */
+function withSavedGlobalPassword(
+  sent: unknown,
+  saved: SavedProxy | undefined,
+  passwords: Map<string, string>
+): unknown {
+  if (!isRecord(sent)) return sent
+  const { password } = sent
+  const fields = { ...sent, password: undefined, sealedPassword: undefined }
+  const next = sanitizeProxyConfig(fields)
+  if (password === undefined && saved && next && sameProxyEndpoint(saved, next)) {
+    return {
+      ...fields,
+      ...(saved.sealedPassword && { sealedPassword: saved.sealedPassword }),
+      ...(saved.password && { password: saved.password })
+    }
+  }
+  if (typeof password === 'string' && password !== '') {
+    const sealedPassword = seal(password)
+    if (sealedPassword) {
+      passwords.delete(GLOBAL_PROXY_ID)
+      return { ...fields, sealedPassword }
+    }
+    passwords.set(GLOBAL_PROXY_ID, password)
+    return fields
+  }
+  passwords.delete(GLOBAL_PROXY_ID)
+  return fields
+}
+
+/** What the window may see of the global proxy: whether there's a password, never it. */
+export function proxyForWindow(proxy: ProxyConfig | undefined): ProxyConfig {
+  const shown = proxy ?? defaultProxy()
+  return { ...shown, password: undefined }
 }
 
 /** A rate or an amount of bytes: a positive whole number, or nothing. */
@@ -268,6 +318,10 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   }
   const telegramReaderCount = sanitizeTelegramReaderCount(parsed.telegramReaderCount)
   if (telegramReaderCount !== undefined) settings.telegramReaderCount = telegramReaderCount
+  if (parsed.proxy !== undefined) {
+    const proxy = sanitizeProxyConfig(parsed.proxy)
+    if (proxy) settings.proxy = proxy
+  }
   const speedLimit = byteCount(parsed.speedLimit)
   if (speedLimit !== undefined) settings.speedLimit = speedLimit
   const slowModeSpeed = byteCount(parsed.slowModeSpeed)
@@ -291,11 +345,18 @@ export async function loadSettings(): Promise<AppSettings> {
   // Reading can fall back to defaults; only a save must not act on a failed read.
   try {
     const settings = sanitizeSettings(await readJson(settingsPath()))
-    return settings.networkPreferences
-      ? { ...settings, networkPreferences: mapProxies(settings.networkPreferences, unsealed) }
-      : settings
+    return {
+      ...settings,
+      // Unset is the default route, not direct: upgrading turns the proxy on.
+      proxy: settings.proxy
+        ? unsealed(settings.proxy as SavedProxy, GLOBAL_PROXY_ID)
+        : defaultProxy(),
+      ...(settings.networkPreferences
+        ? { networkPreferences: mapProxies(settings.networkPreferences, unsealed) }
+        : {})
+    }
   } catch {
-    return {}
+    return { proxy: defaultProxy() }
   }
 }
 
@@ -303,10 +364,12 @@ export async function loadSettings(): Promise<AppSettings> {
  * there are none, or no keychain to seal them with. */
 export async function sealProxyPasswords(): Promise<void> {
   if (!canSealPasswords()) return
-  const { networkPreferences } = sanitizeSettings(await readJson(settingsPath()))
-  const inClear = Object.values(networkPreferences ?? {}).some((preference) =>
-    Boolean(preference.proxy?.password)
-  )
+  const { networkPreferences, proxy } = sanitizeSettings(await readJson(settingsPath()))
+  const inClear =
+    Boolean(proxy?.password) ||
+    Object.values(networkPreferences ?? {}).some((preference) =>
+      Boolean(preference.proxy?.password)
+    )
   if (!inClear) return
   await updateJson(settingsPath(), (current) => passwordsSealed(sanitizeSettings(current)))
 }
@@ -339,6 +402,13 @@ export function saveSettings(
           saved.networkPreferences ?? {},
           passwords
         ) as NetworkPreferences
+      }
+      if (isRecord(patch) && patch.proxy !== undefined) {
+        merged.proxy = withSavedGlobalPassword(
+          patch.proxy,
+          saved.proxy as SavedProxy | undefined,
+          passwords
+        ) as ProxyConfig
       }
       return passwordsSealed(sanitizeSettings(merged))
     },

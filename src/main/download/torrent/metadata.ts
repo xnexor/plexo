@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type WebTorrent from 'webtorrent'
 import type { MagnetCheckStatus, ProbeResult } from '../../../shared/types'
 import { testKnobs } from '../../testKnobs'
+import { fetchViaRoute } from '../../network/proxiedFetch'
 import { createClient } from './engine'
 import { safeTorrentPaths } from './paths'
 
@@ -79,21 +80,22 @@ export async function downloadTorrentFile(
   timeoutMs: number,
   headers: Record<string, string>
 ): Promise<Uint8Array> {
-  const response = await fetch(url, {
-    headers,
-    signal: AbortSignal.timeout(timeoutMs)
-  })
-  if (!response.ok || !response.body) {
-    throw new Error(`Server responded with status ${response.status}`)
+  const response = await fetchViaRoute(url, headers, timeoutMs)
+  try {
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Server responded with status ${response.status}`)
+    }
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for await (const chunk of response.body) {
+      total += chunk.length
+      if (total > MAX_TORRENT_FILE_BYTES) throw new Error(TOO_LARGE)
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  } finally {
+    response.destroy()
   }
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for await (const chunk of response.body) {
-    total += chunk.length
-    if (total > MAX_TORRENT_FILE_BYTES) throw new Error(TOO_LARGE)
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
 }
 
 /** Fetches magnet links' metadata from their peers, over the default route: only a download's

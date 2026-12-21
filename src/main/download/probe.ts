@@ -2,7 +2,9 @@ import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { basename, isAbsolute } from 'node:path'
 import { URL } from 'node:url'
-import type { BrowserContext, ProbeResult } from '../../shared/types'
+import type { BrowserContext, ProbeResult, ProxyConfig } from '../../shared/types'
+import { StreamConnection } from '../network/routes'
+import { loadSettings } from '../settings'
 import { testKnobs } from '../testKnobs'
 import { requestHeaders } from './browserContext'
 import { parseContentDispositionFilename } from './contentDisposition'
@@ -42,13 +44,34 @@ interface ProbeResponse {
  * the 206 status) whether range requests actually work. Not 1 byte: some file hosts answer a range
  * that ends at byte 0 or 1 with the whole file, while serving every real chunk as asked (#101).
  * `ranged: false` sends a plain GET instead; the body is still dropped once the headers arrive. */
-function requestFirstBytes(
+async function requestFirstBytes(
   url: URL,
   deadline: number,
   browser: BrowserContext | undefined,
   ranged: boolean,
-  range = `bytes=0-${PROBE_RANGE_END}`
+  range = `bytes=0-${PROBE_RANGE_END}`,
+  proxy?: ProxyConfig
 ): Promise<ProbeResponse> {
+  // The probe takes the same single route as the download it checks: with TUN off a
+  // direct probe of a foreign link would fail where the proxied download succeeds.
+  if (proxy?.enabled) {
+    const connection = new StreamConnection(() => undefined, {
+      timeoutMs: Math.max(1, deadline - Date.now()),
+      proxy: () => proxy
+    })
+    try {
+      const { res } = await connection.request(
+        url,
+        ranged ? { ...requestHeaders(url, browser), Range: range } : requestHeaders(url, browser),
+        AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+      )
+      const response = { statusCode: res.statusCode ?? 0, headers: res.headers as Headers }
+      res.destroy()
+      return response
+    } finally {
+      connection.close()
+    }
+  }
   return new Promise((resolve, reject) => {
     const requester = url.protocol === 'https:' ? httpsRequest : httpRequest
     const req = requester(
@@ -98,7 +121,8 @@ function fileNameFromHeaders(headers: Headers, url: URL): string {
 
 async function requestFollowingRedirects(
   rawUrl: string,
-  browser: BrowserContext | undefined
+  browser: BrowserContext | undefined,
+  proxy?: ProxyConfig
 ): Promise<{ current: URL; response: ProbeResponse | null }> {
   let current = new URL(rawUrl)
   let response: ProbeResponse | null = null
@@ -106,13 +130,13 @@ async function requestFollowingRedirects(
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     let ranged = true
-    response = await requestFirstBytes(current, deadline, browser, ranged)
+    response = await requestFirstBytes(current, deadline, browser, ranged, undefined, proxy)
     // Some servers refuse any Range request with 403 while serving the same URL in full (#131).
     // Ask once more without one: if that works, the file downloads as one stream from byte zero,
     // which sends no Range either — the same as on a server without range support.
     if (response.statusCode === 403 && ranged) {
       ranged = false
-      response = await requestFirstBytes(current, deadline, browser, ranged)
+      response = await requestFirstBytes(current, deadline, browser, ranged, undefined, proxy)
     }
     if (response.statusCode >= 300 && response.statusCode < 400) {
       const location = headerValue(response.headers, 'location')
@@ -136,15 +160,16 @@ async function requestFollowingRedirects(
 async function etagIsPerRange(
   url: URL,
   browser: BrowserContext | undefined,
-  first: ProbeResponse
+  first: ProbeResponse,
+  proxy?: ProxyConfig
 ): Promise<boolean> {
   const etag = headerValue(first.headers, 'etag')
   const total = /\/(\d+)$/.exec(headerValue(first.headers, 'content-range') ?? '')?.[1]
   if (first.statusCode !== 206 || !etag || !total || Number(total) <= 2048) return false
   const deadline = Date.now() + PROBE_TIMEOUT_MS
   try {
-    const again = await requestFirstBytes(url, deadline, browser, true)
-    const next = await requestFirstBytes(url, deadline, browser, true, 'bytes=1024-2047')
+    const again = await requestFirstBytes(url, deadline, browser, true, undefined, proxy)
+    const next = await requestFirstBytes(url, deadline, browser, true, 'bytes=1024-2047', proxy)
     const etagOf = (r: ProbeResponse): string => normalizeEtag(headerValue(r.headers, 'etag') ?? '')
     return (
       again.statusCode === 206 &&
@@ -189,7 +214,8 @@ export async function probeUrl(rawUrl: string, browser?: BrowserContext): Promis
     return describeNzb(await readNzbFile(rawUrl), rawUrl, basename(rawUrl))
   }
 
-  const { current, response } = await requestFollowingRedirects(rawUrl, browser)
+  const proxy = (await loadSettings()).proxy
+  const { current, response } = await requestFollowingRedirects(rawUrl, browser, proxy)
 
   // An empty file can't satisfy a request for its first bytes: the server answers 416 and gives
   // the size as `bytes */0`. That's a valid, empty download, not an error.
@@ -279,7 +305,7 @@ export async function probeUrl(rawUrl: string, browser?: BrowserContext): Promis
     if (contentLength) totalBytes = Number(contentLength)
   }
 
-  const perRange = supportsRanges ? await etagIsPerRange(current, browser, response) : false
+  const perRange = supportsRanges ? await etagIsPerRange(current, browser, response, proxy) : false
 
   return {
     kind: 'http',

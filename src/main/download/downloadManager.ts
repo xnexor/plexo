@@ -28,6 +28,7 @@ import {
   type NetworkInterfaceInfo,
   type NetworkPreferences,
   type NetworkStatus,
+  type ProxyConfig,
   type HttpProbeResult,
   type NzbDownloadState,
   type NzbSegmentState,
@@ -58,7 +59,7 @@ import {
 } from '../../shared/telegramReaders'
 import { Limits } from '../network/limits'
 import { tMain } from '../i18n'
-import { loadSettings } from '../settings'
+import { defaultProxy, loadSettings } from '../settings'
 import type { TelegramServiceApi } from '../telegram/service'
 import { addToHistory, findInHistory, removeFromHistory } from './history'
 import { testKnobs } from '../testKnobs'
@@ -499,6 +500,9 @@ export class DownloadManager {
   /** Each network's addresses as last seen, by id: what tells a network that has changed. */
   private seenAddresses = new Map<string, string[]>()
   private networkPreferences: NetworkPreferences = {}
+  /** The one route (babak.9): every Telegram/HTTP/NZB connection takes this proxy,
+   * or goes direct when it's off. Per-network proxies are ignored. */
+  private proxy: ProxyConfig = defaultProxy()
   /** Telegram connections per download, as picked in Settings. */
   private telegramReaderCount: TelegramReaderCount = DEFAULT_TELEGRAM_READER_COUNT
   /** The powerSaveBlocker keeping the computer awake while a download runs (see keepAwake). */
@@ -563,6 +567,10 @@ export class DownloadManager {
   private async configureSettings(settings: AppSettings): Promise<void> {
     const previousPreferences = this.networkPreferences
     const previousReaderCount = this.telegramReaderCount
+    const previousProxy = this.proxy
+    this.proxy = settings.proxy ?? defaultProxy()
+    const proxyChanged = JSON.stringify(previousProxy) !== JSON.stringify(this.proxy)
+    if (proxyChanged) await this.telegram.setProxy(this.proxy).catch(() => {})
     this.networkPreferences = settings.networkPreferences ?? {}
     this.telegramReaderCount = settings.telegramReaderCount ?? DEFAULT_TELEGRAM_READER_COUNT
     this.downloadSchedule = settings.downloadSchedule
@@ -586,28 +594,21 @@ export class DownloadManager {
     await Promise.all(enrollmentChanged.map((runtime) => this.persistNow(runtime)))
     this.armScheduleTimer()
 
-    // If proxy settings changed, wake and reconnect the affected streams
-    const changedProxies = new Set<string>()
-    for (const [id, pref] of Object.entries(this.networkPreferences)) {
-      const prev = previousPreferences[id]?.proxy
-      const curr = pref.proxy
-      if (JSON.stringify(prev) !== JSON.stringify(curr)) {
-        changedProxies.add(id)
-      }
-    }
-    for (const [id, pref] of Object.entries(previousPreferences)) {
-      if (!this.networkPreferences[id] && pref.proxy) {
-        changedProxies.add(id)
-      }
-    }
-    if (changedProxies.size > 0) {
+    // The route changed: running downloads reconnect over the new one (their blocks
+    // keep their progress), and a download left with no enabled network by the old
+    // multi-network selection gets the single route back.
+    if (proxyChanged) {
       for (const runtime of this.runtimes.values()) {
+        if (runtime.kind === 'torrent') continue
+        this.normalizeSingleRoute(runtime)
         if (runtime.state.status === 'downloading') {
           runtime.transfer.wake(
-            (id) => changedProxies.has(id),
-            (id) => changedProxies.has(id)
+            () => true,
+            () => true
           )
+          this.reconcile(runtime)
         }
+        this.pushUpdate(runtime)
       }
     }
 
@@ -853,7 +854,7 @@ export class DownloadManager {
         this.failDownload(runtime, message, discard, cause),
       failNetwork: (network, cause) => this.failNetwork(runtime, network, cause),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
+      getProxyForInterface: () => (this.proxy.enabled ? this.proxy : undefined),
       refreshLink: () => this.refreshLink(runtime)
     }
     const runtime: HttpDownloadRuntime = Object.assign(target, this.runtimeFields(), {
@@ -922,7 +923,7 @@ export class DownloadManager {
         this.failDownload(runtime, message, discard, cause),
       failNetwork: (network, cause) => this.failNetwork(runtime, network, cause),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
+      getProxyForInterface: () => (this.proxy.enabled ? this.proxy : undefined),
       telegramReaderCount: () => this.telegramReaderCount
     }
     const runtime: TelegramDownloadRuntime = Object.assign(target, this.runtimeFields(), {
@@ -959,7 +960,7 @@ export class DownloadManager {
         this.failDownload(runtime, message, discard, cause),
       failNetwork: (network, cause) => this.failNetwork(runtime, network, cause),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy
+      getProxyForInterface: () => (this.proxy.enabled ? this.proxy : undefined)
     }
     const runtime: NzbDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'nzb' as const,
@@ -1337,10 +1338,17 @@ export class DownloadManager {
     }
 
     const available = await this.networks.refresh()
-    const selected = available.filter((iface) => requestPayload.interfaceIds.includes(iface.id))
+    let selected = available.filter((iface) => requestPayload.interfaceIds.includes(iface.id))
+    if (selected.length === 0 && this.proxy.enabled && requestPayload.kind !== 'torrent') {
+      // The route is the proxy, not a card: a selection naming only a TUN that is
+      // gone (TUN off) still starts, attributed to the first network present.
+      selected = available.slice(0, 1)
+    }
     if (selected.length === 0) {
       throw new Error('Select at least one network')
     }
+    // One route through the proxy: only the first selected network carries it.
+    if (requestPayload.kind !== 'torrent' && this.proxy.enabled) selected = selected.slice(0, 1)
     await ensureDirectory(requestPayload.destinationDir)
     const id = randomUUID()
     let runtime: DownloadRuntime
@@ -1440,10 +1448,13 @@ export class DownloadManager {
       runtime = await this.startNzb(id, requestPayload, available, selected)
     } else {
       const target = new URL(requestPayload.url)
-      const usable = compatibleInterfaces(
-        selected,
-        await resolveTargetWithin(targetHost(target), testKnobs.stallTimeoutMs)
-      )
+      // Through the proxy the name resolves at the far end; no local route to check.
+      const usable = this.proxy.enabled
+        ? selected
+        : compatibleInterfaces(
+            selected,
+            await resolveTargetWithin(targetHost(target), testKnobs.stallTimeoutMs)
+          )
       if (usable.length === 0) throw new NoCompatibleRouteError(targetHost(target))
       const blockSizeBytes = planDownload({
         totalBytes: requestPayload.totalBytes,
@@ -1790,7 +1801,7 @@ export class DownloadManager {
     const connection = new StreamConnection(() => network, {
       timeoutMs: testKnobs.stallTimeoutMs,
       connectTimeoutMs: testKnobs.connectTimeoutMs,
-      proxy: () => this.networkPreferences[network.id]?.proxy
+      proxy: () => (this.proxy.enabled ? this.proxy : undefined)
     })
     try {
       return await compareSamples(runtime, url, browser, connection)
@@ -1996,9 +2007,10 @@ export class DownloadManager {
     const network = networks.find((entry) => entry.id === networkId)
     if (!network || network.enabled === enabled) return
     const wasLast = !enabled && !networks.some((other) => other !== network && other.enabled)
-    // A download that can't be split runs over one network: switching one on switches it over.
-    if (enabled && runtime.kind === 'http' && !splittable(runtime.requestPayload)) {
-      for (const other of networks) other.enabled = false
+    // One route: switching a network on switches the download over to it. (Torrents
+    // keep every network; the proxy doesn't carry them.)
+    if (enabled && runtime.kind !== 'torrent' && this.proxy.enabled) {
+      for (const other of networks) if (other !== network) other.enabled = false
     }
     network.enabled = enabled
     if (!enabled) runtime.lastSwitchedOff = network.id
@@ -2643,8 +2655,27 @@ export class DownloadManager {
    *
    * Streams, while the download runs, are the transfer's (see HttpTransfer.reconcile).
    */
+  /** One route only: of a download's networks the first enabled stays, the rest switch
+   * off (their delivered bytes stay credited). With none enabled — an old selection
+   * whose TUN card is gone — the first network takes the route, so a queued download
+   * from babak.8 resumes over the proxy instead of waiting for a network that left.
+   * Torrents keep their networks: the proxy doesn't carry them. */
+  private normalizeSingleRoute(runtime: DownloadRuntime): void {
+    // Direct mode keeps the old network selection as it was; the single route is
+    // the proxy's.
+    if (runtime.kind === 'torrent' || !this.proxy.enabled) return
+    const { networks } = runtime.state
+    if (networks.length === 0) return
+    const keep = networks.find((network) => network.enabled) ?? networks[0]
+    for (const network of networks) {
+      network.enabled = network === keep
+      if (!network.enabled && network.status !== 'failed') network.status = 'off'
+    }
+  }
+
   private reconcile(runtime: DownloadRuntime, lastNetworkFailure?: unknown): void {
     const { state } = runtime
+    this.normalizeSingleRoute(runtime)
     const present = this.networks.current
     // Until the monitor has looked, nothing is known to be gone.
     const known = present !== null
@@ -2694,9 +2725,13 @@ export class DownloadManager {
         network.label = iface.displayName
         network.kind = iface.kind
       }
+      // The enabled network is the one route: with the proxy on it is the proxy,
+      // named as such, and a missing TUN card doesn't take it offline.
+      const viaProxy = this.proxy.enabled && runtime.kind !== 'torrent' && network.enabled
+      if (viaProxy) network.label = `Proxy ${this.proxy.host}:${this.proxy.port}`
       const status: NetworkStatus = !network.enabled
         ? 'off'
-        : !iface && known
+        : !iface && known && !viaProxy
           ? 'offline'
           : this.limits.limitReached(network.id)
             ? 'limit'

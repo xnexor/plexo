@@ -168,6 +168,8 @@ export class FakeTelegramService implements TelegramServiceApi {
     return structuredClone(this.auth)
   }
 
+  async setProxy(): Promise<void> {}
+
   /** Nothing to restore: a fresh fake starts signed out, and the spec signs in. */
   async restore(): Promise<void> {}
 
