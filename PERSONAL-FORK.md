@@ -58,6 +58,12 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   Error, not SESSION_PASSWORD_NEEDED). HTTP CONNECT through the proxy also
   brackets IPv6 targets, and SOCKS5 accepts IPv6 targets, so Telegram DC
   IPv6 addresses connect instead of failing to parse at the proxy.
+- **Failed Telegram downloads retry in place (babak.15).** A Telegram
+  download that failed before its first byte — the session signing out, say —
+  now offers Retry like a partly-downloaded one, instead of "Download again"
+  opening _New download_ with its `telegram://saved-messages/…` link (which
+  removed the entry from Needs attention and could not start over from
+  there). A whole failed batch can be selected and retried at once.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
   gives up; building a connection and locating the file are time-bounded, a

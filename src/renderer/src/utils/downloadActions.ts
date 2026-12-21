@@ -49,6 +49,10 @@ export type FailureAction = 'fix' | 'retry' | 'again'
 
 export function failureAction(download: DownloadState): FailureAction {
   if (linkExpired(download)) return 'fix'
+  // A Telegram download that failed before its first byte (signed out, say) still retries in
+  // place: its saved-messages link can't be pasted into New download to start over, and
+  // retrying in place is what lets a whole failed batch be resumed at once.
+  if (download.kind === 'telegram' && download.resumable !== false) return 'retry'
   return download.resumable !== false && download.bytesDownloaded > 0 ? 'retry' : 'again'
 }
 
