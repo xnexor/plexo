@@ -37,6 +37,10 @@ export interface TelegramFileSource {
   refresh(): Promise<void>
   /** Closes the connections this source opened. Best-effort; safe to repeat. */
   dispose(): Promise<void>
+  /** Drops the underlying connections so the next source rebuilds them fresh
+   * (a stall recovery). Awaited before replacements start, so the new pool
+   * does not overlap the old one still closing. */
+  dropConnections?(): Promise<void>
 }
 
 /** Why a request failed, as the transfer acts on it. */
@@ -160,6 +164,12 @@ export class TelegramTransfer implements Transfer {
   private lastProgressAt: number | undefined
   private lastProgressBytes = 0
   private stallRecoveries = 0
+  /** A stall/reset/resume recovery is disposing the old source: reconcile
+   * must not start replacement readers until that disposal has finished. */
+  private recovering = false
+  /** The one disposal in flight; a reset during a recovery joins it instead
+   * of starting a second disposal that reconciles over the first. */
+  private disposalFlight: Promise<void> | undefined
 
   constructor(
     private readonly runtime: TelegramTransferTarget,
@@ -182,21 +192,44 @@ export class TelegramTransfer implements Transfer {
   }
 
   /** Closes the source's connections and forgets it, so the next run builds a fresh one
-   * (whose message lookup also refreshes a stale file reference). */
-  private async disposeSource(): Promise<void> {
+   * (whose message lookup also refreshes a stale file reference). With
+   * `dropConnections`, the underlying sender pool is dropped and its
+   * disconnects awaited — a stall recovery's fresh start. */
+  private async disposeSource(dropConnections = false): Promise<void> {
     const promise = this.sourcePromise
     this.sourcePromise = undefined
     if (!promise) return
     try {
       const source = await promise
       await source.dispose()
+      if (dropConnections) await source.dropConnections?.()
     } catch {
       // Best-effort: the source may itself have failed to open.
     }
   }
 
+  /** Retires the readers, disposes the source (dropping its connections),
+   * and only then reconciles replacements in — the old pool finishes closing
+   * before the new one starts minting senders beside it. */
+  private recover(dropConnections = true): void {
+    this.retireReaders()
+    void this.startDisposal(dropConnections)
+  }
+
+  private startDisposal(dropConnections: boolean): Promise<void> {
+    if (this.disposalFlight) return this.disposalFlight
+    this.recovering = true
+    this.disposalFlight = this.disposeSource(dropConnections).finally(() => {
+      this.disposalFlight = undefined
+      this.recovering = false
+      if (!this.stopped && this.runtime.state.status === 'downloading') this.reconcile()
+      this.host.scheduleUpdate()
+    })
+    return this.disposalFlight
+  }
+
   reconcile(): void {
-    if (this.stopped) return
+    if (this.stopped || this.recovering) return
     const { state } = this.runtime
     // A photo's size is unknown, so its one block runs sequentially; everything else splits
     // across the pool.
@@ -286,9 +319,7 @@ export class TelegramTransfer implements Transfer {
     }
     this.stallRecoveries += 1
     this.lastProgressAt = now
-    this.retireReaders()
-    void this.disposeSource()
-    this.reconcile()
+    this.recover()
     this.host.scheduleUpdate()
   }
 
@@ -340,7 +371,9 @@ export class TelegramTransfer implements Transfer {
     this.blockOwners.clear()
     this.lastProgressAt = undefined
     this.stallRecoveries = 0
-    void this.disposeSource()
+    // Fresh connections, but the old pool finishes closing first — joining
+    // a recovery's disposal if one is already running.
+    void this.startDisposal(true)
   }
 
   wake(pick: (networkId: string) => boolean): void {
@@ -358,11 +391,10 @@ export class TelegramTransfer implements Transfer {
     // The sockets under the session are likely dead, though nothing says so until a request
     // fails; dropping the in-flight ones makes that happen now rather than after a stall.
     // Their blocks go back too, or the replacements would wait on blocks nobody holds.
-    this.retireReaders()
     this.stopped = false
     this.lastProgressAt = undefined
     this.stallRecoveries = 0
-    void this.disposeSource()
+    this.recover()
   }
 
   private addReader(): void {

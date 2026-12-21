@@ -16,7 +16,23 @@ import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { createProxyConnection } from '../network/proxyTunnel'
 import { isPasswordNeededError } from './authErrors'
+import {
+  AuthDeadError,
+  AuthTransientError,
+  handleFileAuthError,
+  isAuthLossCode,
+  Mutex,
+  probeResultOf,
+  SingleFlight,
+  type MainProbeResult
+} from './lifecycle'
+import { SenderPool, type SenderPoolEntry } from './senderPool'
 import { DEFAULT_PROXY } from '../../shared/proxy'
+import {
+  DEFAULT_TELEGRAM_READER_COUNT,
+  sanitizeTelegramReaderCount,
+  type TelegramReaderCount
+} from '../../shared/telegramReaders'
 import type { TelegramFileSource } from '../download/telegramTransfer'
 import { TelegramFileError } from '../download/telegramTransfer'
 import type {
@@ -45,10 +61,9 @@ const AUTH_LOSS_LOG_PATH = (): string => join(app.getPath('userData'), 'telegram
 /** Listing page size, and the most messages one listing request may return. */
 const LIST_PAGE = 50
 
-/** Independent connections a download may open to its file's data center, all under the one
- * login and all over the one proxy route — enough for the most readers Settings allows
- * (16), so every reader holds its own connection. */
-const FILE_SENDER_POOL = 16
+/** File-DC sender connections live in one shared pool for the whole service
+ * (senderPool.ts), capped at the reader count Settings chose — not one pool
+ * per download minting fresh per-DC keys for every file. */
 
 /** Plexo's own api credentials, replaced into release builds at build time (see
  * electron.vite.config.ts). When present, signing in needs only a phone or the QR — the api
@@ -309,7 +324,7 @@ function asFileError(error: unknown): TelegramFileError {
 /** Telegram rejected the login itself — a revoked, expired or killed session. Sign-in is
  * genuinely required again; the app's job is to say so cleanly and keep the api registration. */
 const isAuthLossError = (error: unknown): boolean =>
-  /AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|SESSION_REVOKED|USER_DEACTIVATED|SESSION_EXPIRED|AUTH_KEY_PERM_EMPTY/.test(
+  isAuthLossCode(
     (error as { errorMessage?: string; message?: string } | null)?.errorMessage ??
       describeError(error)
   )
@@ -468,6 +483,8 @@ export interface TelegramServiceApi {
   authState(): TelegramAuthState
   /** The one proxy route, as Settings has it. A change rebuilds the main client. */
   setProxy(proxy: ProxyConfig | undefined): Promise<void>
+  /** Connections per download, as Settings has it: the shared sender pool's cap. */
+  setReaderCount(count: TelegramReaderCount): void
   restore(): Promise<void>
   startLogin(credentials: TelegramCredentials): Promise<void>
   startQrLogin(): Promise<void>
@@ -501,6 +518,52 @@ export class TelegramService implements TelegramServiceApi {
     awaitingPassword: false,
     bundled: BUNDLED_CREDENTIALS !== undefined
   }
+  /** Serializes every client lifecycle change — ready/rebuild, open, proxy
+   * change, sign-out — so concurrent readers can never build duplicate
+   * clients holding the same auth key (the 2026-12-21 sign-out shape). */
+  private readonly lifecycle = new Mutex()
+  /** One sign-out at a time, however many readers report the loss together. */
+  private readonly authLossFlight = new SingleFlight<void>()
+  /** One main-connection probe (and pool rebuild) per file-DC auth incident,
+   * keyed by DC so concurrent incidents on two DCs each rebuild their pool. */
+  private readonly recoveryFlights = new Map<number, SingleFlight<MainProbeResult>>()
+  /** Set once the stored session has been cleared, until the next sign-in:
+   * late auth errors from the same incident must not log a second loss. */
+  private sessionCleared = false
+  /** The reader count Settings chose: the shared sender pool's cap. */
+  private readerCount: TelegramReaderCount = DEFAULT_TELEGRAM_READER_COUNT
+  /** Bumped per DC every time that DC's sender pool is dropped, so a reader
+   * reporting an auth error from the old pool knows the rebuild already
+   * happened — and a drop on one DC never invalidates another DC's readers. */
+  private poolGenerations = new Map<number, number>()
+  /** The proxy route the current client was built with, and whether a proxy
+   * change arrived while signed out (a QR sign-in in flight) that the next
+   * completed sign-in must rebuild for. */
+  private clientProxy: string | undefined
+  private proxyRebuildNeeded = false
+  /** The one shared pool of file-DC senders, reused across downloads. */
+  private readonly senderPool = new SenderPool<MTProtoSender>(
+    () => this.readerCount,
+    (event) => {
+      if (event.type === 'created') this.counters.senderCreated += 1
+      if (event.type === 'abandoned') this.counters.senderAbandoned += 1
+      if (event.type === 'disconnected') this.counters.senderDisconnected += 1
+      this.diag(`sender-${event.type}`, {
+        dc: event.type === 'dropped' ? (event.dcId ?? 'all') : event.dcId,
+        pool: this.senderPool.size()
+      })
+    }
+  )
+  /** Secret-free diagnostics counters, appended to the auth-loss log. */
+  private counters = {
+    readyRebuilds: 0,
+    senderCreated: 0,
+    senderAbandoned: 0,
+    senderDisconnected: 0,
+    mainProbes: 0
+  }
+  /** Serializes log appends so lines never interleave. */
+  private logChain: Promise<void> = Promise.resolve()
   /** Set by registerIpcHandlers: pushes state changes to the window. */
   onChange: ((state: TelegramAuthState) => void) | undefined
 
@@ -508,26 +571,100 @@ export class TelegramService implements TelegramServiceApi {
     return structuredClone(this.auth)
   }
 
+  setReaderCount(count: TelegramReaderCount): void {
+    this.readerCount = sanitizeTelegramReaderCount(count) ?? DEFAULT_TELEGRAM_READER_COUNT
+    this.senderPool.trim()
+  }
+
+  private generationOf(dcId: number): number {
+    // Per-DC drops plus the all-DCs epoch under key -1.
+    return (this.poolGenerations.get(dcId) ?? 0) + (this.poolGenerations.get(-1) ?? 0)
+  }
+
+  private recoveryFor(dcId: number): SingleFlight<MainProbeResult> {
+    let flight = this.recoveryFlights.get(dcId)
+    if (!flight) {
+      flight = new SingleFlight<MainProbeResult>()
+      this.recoveryFlights.set(dcId, flight)
+    }
+    return flight
+  }
+
+  /** Disconnects a client with a bound, so a hung socket cannot wedge the
+   * lifecycle queue behind it. */
+  private async disconnectClient(client: TelegramClient | undefined): Promise<void> {
+    if (!client) return
+    await Promise.race([
+      client.disconnect().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 5_000))
+    ])
+  }
+
+  /** Appends one line to the diagnostics log, serialized. Codes, DC ids and
+   * counters only — never the session, credentials, phone or api hash. */
+  private appendLog(line: string): Promise<void> {
+    this.logChain = this.logChain
+      .then(() => appendFile(AUTH_LOSS_LOG_PATH(), line, { encoding: 'utf-8', mode: 0o600 }))
+      .catch(() => {})
+    return this.logChain
+  }
+
+  private diag(event: string, fields: Record<string, string | number> = {}): void {
+    const counters = Object.entries(this.counters)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(' ')
+    const extra = Object.entries(fields)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(' ')
+    this.appendLog(
+      `${new Date().toISOString()} event=${event}${extra ? ` ${extra}` : ''} ${counters}\n`
+    )
+  }
+
+  /** Drops the shared sender pool (one DC, or all) and bumps the generation
+   * so in-flight readers can tell their pool is already gone. */
+  private async dropSenderPool(dcId?: number): Promise<void> {
+    if (dcId === undefined) {
+      this.poolGenerations.set(-1, (this.poolGenerations.get(-1) ?? 0) + 1)
+    } else {
+      this.poolGenerations.set(dcId, (this.poolGenerations.get(dcId) ?? 0) + 1)
+    }
+    await this.senderPool.drop(dcId)
+  }
+
   /** Takes up the proxy route from Settings. The main client is built with its route
-   * baked in, so a change while signed in rebuilds it from the same session; download
-   * senders read the route fresh each time they connect. */
+   * baked in, so a change while signed in rebuilds it from the same session, and the
+   * shared sender pool is dropped so no sender keeps the old route. */
   async setProxy(proxy: ProxyConfig | undefined): Promise<void> {
     const next = proxy ?? { ...DEFAULT_PROXY }
-    if (JSON.stringify(next) === JSON.stringify(this.proxy)) return
-    this.proxy = next
-    const client = this.client
-    if (!client || !this.auth.signedIn) return
-    const session = (client.session as StringSession).save()
-    this.client = undefined
-    await client.disconnect().catch(() => {})
-    try {
-      await this.openWithSession(session)
-      this.auth = { ...this.auth, error: undefined }
-    } catch (error) {
+    if (JSON.stringify(next) === JSON.stringify(this.proxy) && !this.proxyRebuildNeeded) return
+    // Serialized with every other lifecycle change: a proxy rebuild racing a
+    // ready() rebuild used to leave two clients on the same auth key, and the
+    // download senders kept the old route under the same login.
+    await this.lifecycle.run(async () => {
+      if (JSON.stringify(next) === JSON.stringify(this.proxy) && !this.proxyRebuildNeeded) return
+      this.proxy = next
+      const client = this.client
+      if (!client || !this.auth.signedIn) {
+        // A sign-in in flight keeps its client; the completed sign-in
+        // rebuilds onto the new route instead of staying on the old one.
+        if (client) this.proxyRebuildNeeded = true
+        return
+      }
+      this.proxyRebuildNeeded = false
+      const session = (client.session as StringSession).save()
       this.client = undefined
-      this.auth = { ...this.auth, signedIn: false, error: describeError(error) }
-    }
-    this.onChange?.(this.authState())
+      await this.dropSenderPool()
+      await this.disconnectClient(client)
+      try {
+        await this.openWithSessionLocked(session)
+        this.auth = { ...this.auth, error: undefined }
+      } catch (error) {
+        this.client = undefined
+        this.auth = { ...this.auth, signedIn: false, error: describeError(error) }
+      }
+      this.onChange?.(this.authState())
+    })
   }
 
   /** Reads the stored credentials and session and, if there is one, reconnects in the
@@ -557,9 +694,11 @@ export class TelegramService implements TelegramServiceApi {
       this.onChange?.(this.authState())
       return
     }
+    let opened: TelegramClient | undefined
     try {
-      await this.openWithSession(unseal(stored.session) ?? '')
-      const me = await this.client!.getMe()
+      opened = await this.openWithSession(unseal(stored.session) ?? '')
+      const me = await opened.getMe()
+      this.sessionCleared = false
       this.auth = {
         ...this.auth,
         signedIn: true,
@@ -571,14 +710,38 @@ export class TelegramService implements TelegramServiceApi {
       // The exact code of a dead session is logged either way — diagnosis only,
       // the handling is unchanged.
       if (isAuthLossError(error)) await this.logAuthLoss(error, 'restore')
-      this.client = undefined
+      // Never leave the failed client orphaned and auto-reconnecting beside
+      // the next one ready() builds from the same stored session.
+      if (opened && this.client === opened) this.client = undefined
+      await this.disconnectClient(opened)
       if (this.proxy.enabled) this.auth = { ...this.auth, error: describeError(error) }
     }
     this.onChange?.(this.authState())
   }
 
-  private async openWithSession(session: string): Promise<TelegramClient> {
+  /** Opens a client, serialized with the rest of the lifecycle. A fresh
+   * sign-in drops the sender pool first: those senders belong to the old
+   * login and must not carry over. */
+  private async openWithSession(
+    session: string,
+    options: { dropPools?: boolean } = {}
+  ): Promise<TelegramClient> {
+    return this.lifecycle.run(() => this.openWithSessionLocked(session, options))
+  }
+
+  private async openWithSessionLocked(
+    session: string,
+    options: { dropPools?: boolean } = {}
+  ): Promise<TelegramClient> {
     if (!this.credentials) throw new Error('Telegram credentials are missing.')
+    if (options.dropPools) await this.dropSenderPool()
+    // Never overwrite a live client without disconnecting it: an orphaned
+    // client keeps auto-reconnecting under the same auth key.
+    const previous = this.client
+    if (previous) {
+      this.client = undefined
+      await this.disconnectClient(previous)
+    }
     const proxy = this.proxy
     const client = new TelegramClient(
       new StringSession(session),
@@ -593,13 +756,21 @@ export class TelegramService implements TelegramServiceApi {
       }
     )
     client.setLogLevel(LogLevel.ERROR)
+    const connecting = client.connect()
     try {
-      await client.connect()
+      // Bounded: this runs under the lifecycle mutex, and a hung proxy
+      // connect must not queue every chunk, probe and sign-out behind it.
+      await raceSignal(connecting, AbortSignal.timeout(30_000))
     } catch (error) {
-      await client.disconnect().catch(() => {})
+      void connecting.then(
+        () => this.disconnectClient(client),
+        () => {}
+      )
+      await this.disconnectClient(client)
       throw proxyError(proxy, error)
     }
     this.client = client
+    this.clientProxy = JSON.stringify(proxy)
     return client
   }
 
@@ -627,7 +798,7 @@ export class TelegramService implements TelegramServiceApi {
     this.usingOwnKeys = ownGiven || !!storedOwn
     this.credentials = { apiId, apiHash, phone }
     try {
-      const client = await this.openWithSession('')
+      const client = await this.openWithSession('', { dropPools: true })
       const { phoneCodeHash } = await sendCode(client, { apiId, apiHash }, phone)
       this.phoneCodeHash = phoneCodeHash
       this.auth = {
@@ -668,7 +839,7 @@ export class TelegramService implements TelegramServiceApi {
     this.credentials = credentials
     const abort = new AbortController()
     this.qrAbort = abort
-    const client = await this.openWithSession('')
+    const client = await this.openWithSession('', { dropPools: true })
     const pushQr = async (token: Buffer): Promise<void> => {
       const dataUrl = await QRCode.toDataURL(`tg://login?token=${token.toString('base64url')}`, {
         margin: 1,
@@ -786,6 +957,22 @@ export class TelegramService implements TelegramServiceApi {
   }
 
   private async completeSignIn(client: TelegramClient): Promise<void> {
+    // Serialized with logout/authLoss/setProxy: a completion racing a
+    // sign-out must not resurrect a cleared session or be cleared by a
+    // stale loss report from the previous login.
+    await this.lifecycle.run(async () => {
+      if (this.client !== client) return
+      await this.completeSignInLocked(client)
+    })
+    // A proxy change arrived mid-sign-in: rebuild onto the new route now.
+    if (this.proxyRebuildNeeded && this.auth.signedIn) {
+      await this.setProxy(this.proxy).catch(() => {})
+    }
+  }
+
+  private async completeSignInLocked(client: TelegramClient): Promise<void> {
+    this.sessionCleared = false
+    if (this.clientProxy !== JSON.stringify(this.proxy)) this.proxyRebuildNeeded = true
     // The session is the StringSession this client was built with; its base class types save()
     // as void.
     const session = (client.session as StringSession).save()
@@ -817,18 +1004,22 @@ export class TelegramService implements TelegramServiceApi {
 
   /** Signs out and forgets everything stored. Downloads under way fail with "signed out". */
   async logout(): Promise<void> {
+    await this.lifecycle.run(() => this.logoutLocked())
+  }
+
+  private async logoutLocked(): Promise<void> {
     this.qrAbort?.abort()
+    await this.dropSenderPool()
     try {
-      await this.client?.invoke(new Api.auth.LogOut())
+      if (this.client) {
+        await raceSignal(this.client.invoke(new Api.auth.LogOut()), AbortSignal.timeout(10_000))
+      }
     } catch {
       // Logging out server-side is best-effort; the local session goes regardless.
     }
-    try {
-      await this.client?.disconnect()
-    } catch {
-      // Same.
-    }
+    await this.disconnectClient(this.client)
     this.client = undefined
+    this.sessionCleared = true
     this.phoneCodeHash = undefined
     // The api registration isn't the account — the session was. Keeping it lets the next
     // sign-in lead with the QR instead of the api form.
@@ -854,30 +1045,64 @@ export class TelegramService implements TelegramServiceApi {
     this.onChange?.(this.authState())
   }
 
-  /** The signed-in client, connecting if this is the first use this launch. */
+  /** The signed-in client, connecting if this is the first use this launch.
+   * Serialized: concurrent callers during a drop used to each reconnect and
+   * rebuild independently, orphaning duplicate clients on the same auth key. */
   private async ready(): Promise<TelegramClient> {
-    if (this.client && this.client.connected === false) {
-      // The main connection dropped and GramJS didn't bring it back: requests over it
-      // hang instead of failing, which used to stall every download at zero until the
-      // app was restarted. Reconnect it, and if that fails rebuild the client from the
-      // same session — what relaunching the app did, without the relaunch.
-      const client = this.client
-      try {
-        await raceSignal(client.connect(), AbortSignal.timeout(15_000))
-      } catch {
-        const session = (client.session as StringSession).save()
-        this.client = undefined
-        await client.disconnect().catch(() => {})
-        await this.openWithSession(session)
+    return this.lifecycle.run(async () => {
+      if (this.client && this.client.connected === false) {
+        // The main connection dropped and GramJS didn't bring it back: requests over it
+        // hang instead of failing, which used to stall every download at zero until the
+        // app was restarted. Reconnect it, and if that fails rebuild the client from the
+        // same session — what relaunching the app did, without the relaunch.
+        const client = this.client
+        const connecting = client.connect()
+        try {
+          await raceSignal(connecting, AbortSignal.timeout(15_000))
+        } catch {
+          // The connect may still land after the timeout: kill the client
+          // whenever it does, so it cannot revive beside its replacement.
+          void connecting.then(
+            () => this.disconnectClient(client),
+            () => {}
+          )
+          const session = (client.session as StringSession).save()
+          this.client = undefined
+          await this.disconnectClient(client)
+          this.counters.readyRebuilds += 1
+          this.diag('ready-rebuild', { pool: this.senderPool.size() })
+          await this.openWithSessionLocked(session)
+        }
       }
+      if (!this.client) {
+        const stored = await loadStore()
+        const session = stored.session ? (unseal(stored.session) ?? '') : ''
+        if (!session || !this.credentials) throw new Error('Sign in to Telegram first.')
+        await this.openWithSessionLocked(session)
+      }
+      return this.client!
+    })
+  }
+
+  /** Probes the main connection after a file-DC auth error. Only an auth
+   * code from the main DC itself proves the login dead; a probe that cannot
+   * reach Telegram (proxy down, timeout) is 'network' and must never clear
+   * the stored session. */
+  private async probeMain(): Promise<MainProbeResult> {
+    // Already signed out (logout or a proven loss): late file-DC errors are
+    // auth failures, not transient ones to retry forever.
+    if (this.sessionCleared) return 'auth-dead'
+    this.counters.mainProbes += 1
+    try {
+      const client = await this.ready()
+      await raceSignal(client.getMe(), AbortSignal.timeout(10_000))
+      this.diag('main-probe', { result: 'alive' })
+      return 'alive'
+    } catch (error) {
+      const result = probeResultOf(error)
+      this.diag('main-probe', { result, error: authErrorCode(error) })
+      return result
     }
-    if (!this.client) {
-      const stored = await loadStore()
-      const session = stored.session ? (unseal(stored.session) ?? '') : ''
-      if (!session || !this.credentials) throw new Error('Sign in to Telegram first.')
-      await this.openWithSession(session)
-    }
-    return this.client!
   }
 
   /** One page of Saved Messages media, newest first; `offsetId` asks for older ones. */
@@ -892,7 +1117,7 @@ export class TelegramService implements TelegramServiceApi {
       })
     } catch (error) {
       if (isAuthLossError(error)) {
-        await this.authLoss(error, 'listing')
+        await this.authLoss(error, 'listing', undefined, client)
         throw new TelegramFileError(
           'auth',
           'This Telegram session signed out. Sign in again.',
@@ -998,10 +1223,7 @@ export class TelegramService implements TelegramServiceApi {
    * proxy route (or direct, when the proxy is off): no interface binding, so downloads
    * work with TUN off while the rest of the computer stays direct. */
   async fileSource(messageId: number): Promise<TelegramFileSource> {
-    // The returned source object's methods call back into the service through this.
-    const authLoss = (error: unknown, fileDcId?: number): Promise<void> =>
-      this.authLoss(error, 'file download', fileDcId)
-    const client = await this.ready()
+    await this.ready()
     let located: LocatedMedia | null = null
     let locating: Promise<LocatedMedia> | undefined
     const locateNow = async (): Promise<LocatedMedia> => {
@@ -1014,60 +1236,96 @@ export class TelegramService implements TelegramServiceApi {
         return await locating
       } catch (error) {
         if (error instanceof TelegramFileError) throw error
+        if (isAuthLossError(error)) {
+          // A main-DC auth rejection while locating: probe before signing
+          // out, exactly as for a file-DC rejection, and retry the lookup
+          // once if the session proves alive.
+          try {
+            return await handleFileAuthError({
+              probe: () => this.probeMain(),
+              dropPool: () => this.dropSenderPool(),
+              retry: () => raceSignal(this.locate(messageId), AbortSignal.timeout(30_000)),
+              onAuthDead: () => this.authLoss(error, 'file download'),
+              isAuthError: isAuthLossError
+            })
+          } catch (recoveryError) {
+            if (recoveryError instanceof AuthDeadError) {
+              throw new TelegramFileError(
+                'auth',
+                'This Telegram session signed out. Sign in again.',
+                undefined,
+                error
+              )
+            }
+            if (recoveryError instanceof AuthTransientError) {
+              throw new TelegramFileError(
+                'network',
+                'Telegram rejected the lookup; the session was kept and it will be retried.',
+                undefined,
+                error
+              )
+            }
+            throw recoveryError
+          }
+        }
         throw new TelegramFileError('missing', describeError(error), undefined, error)
       }
     }
-
-    // One entry per connection: `owned` marks the ones dispose() may close (a GramJS-borrowed
-    // fallback is the client's own shared sender, which must outlive this download), and
-    // `load` is its requests in flight — chunks go to the least-loaded connection.
-    interface Connection {
-      sender: MTProtoSender
-      owned: boolean
-      load: number
-    }
-    // One pool for the one route: readers keep their network attribution in the
-    // transfer, but every connection here leaves the same way.
-    const pools = new Map<string, Connection[]>()
     let sourceDisposed = false
 
-    const disposePool = async (): Promise<void> => {
-      const entries = [...pools.values()].flat()
-      pools.clear()
-      for (const entry of entries) {
-        if (!entry.owned) continue
-        await entry.sender.disconnect().catch(() => {})
-      }
+    interface Attempt {
+      entry?: SenderPoolEntry<MTProtoSender>
+      generation: number
     }
 
     const requestChunk = async (
       offset: number,
       limit: number,
       guard: AbortSignal,
+      attempt: Attempt,
       interfaceId?: string
     ): Promise<Buffer> => {
       void interfaceId // attribution only; the route is the proxy either way
-      const pool = pools.get('') ?? []
-      pools.set('', pool)
-      // A connection with nothing in flight takes the chunk without an await in between, so
-      // simultaneous readers spread out instead of piling onto the same one.
-      let entry: Connection | undefined
-      for (const candidate of pool) {
-        if (candidate.load === 0) {
-          entry = candidate
-          break
-        }
-        if (!entry || candidate.load < entry.load) entry = candidate
-      }
-      if (!entry || (entry.load >= 1 && pool.length < FILE_SENDER_POOL)) {
-        // Building a connection is bounded by the same guard as the request: over a dead
-        // main connection it used to hang here, outside any timeout, at zero speed.
-        const created = await raceSignal(this.createSender(located!.dcId), guard)
-        entry = { sender: created.sender, owned: created.owned, load: 0 }
-        pool.push(entry)
-      }
-      entry.load += 1
+      attempt.generation = this.generationOf(located!.dcId)
+      let entry: SenderPoolEntry<MTProtoSender>
       try {
+        // Building a connection is bounded by the same guard as the request: over a dead
+        // main connection it used to hang here, outside any timeout, at zero speed. A
+        // creation the guard abandons is disconnected when it settles (senderPool.ts).
+        entry = await this.senderPool.acquire(located!.dcId, guard, async () => {
+          const created = await this.createSender(located!.dcId)
+          // The pool was dropped (proxy change, stall, auth recovery) while
+          // this sender connected: it belongs to the old route/pool and must
+          // not land in the new one.
+          if (attempt.generation !== this.generationOf(located!.dcId)) {
+            if (created.owned) void created.sender.disconnect().catch(() => {})
+            throw new TelegramFileError(
+              'network',
+              'The Telegram connection route changed; the chunk will be retried.'
+            )
+          }
+          return created
+        })
+      } catch (error) {
+        if (guard.reason?.name === 'TimeoutError') {
+          throw new TelegramFileError(
+            'network',
+            'The connection to Telegram timed out — it will be rebuilt and the download retried.',
+            undefined,
+            error
+          )
+        }
+        throw error
+      }
+      attempt.entry = entry
+      let evict = false
+      try {
+        // The main client may have been rebuilt since this source opened; the
+        // sender carries its own authorization, so invoke through the current
+        // client rather than a captured, possibly disconnected one. Inside
+        // the try, so a ready() failure still releases the sender's load.
+        const client = await raceSignal(this.ready(), guard)
+        if (guard.aborted) throw guard.reason ?? new Error('Aborted')
         const request = client.invokeWithSender(
           new Api.upload.GetFile({
             location: located!.location,
@@ -1085,24 +1343,22 @@ export class TelegramService implements TelegramServiceApi {
         }
         return result.bytes
       } catch (error) {
-        // A connection that timed out or dropped is dropped from the pool: the next
-        // acquire builds a fresh one instead of retrying over the same dead socket
-        // until the reader gives up. (The reader's own abort leaves it be — the run
+        // A connection that timed out, dropped, or had its key killed is
+        // dropped from the pool: the next acquire builds a fresh one instead
+        // of retrying over the same dead socket (or dead key) until the
+        // reader gives up. (The reader's own abort leaves it be — the run
         // is ending.)
         const dropped =
           guard.reason?.name === 'TimeoutError' ||
+          isAuthLossError(error) ||
           (error instanceof TelegramFileError && error.kind === 'network') ||
           /NetSocket was closed|Connection closed|socket hang up|ECONNRESET|EPIPE/.test(
             describeError(error)
           )
-        if (dropped && (!guard.aborted || guard.reason?.name === 'TimeoutError')) {
-          const at = pool.indexOf(entry)
-          if (at >= 0) pool.splice(at, 1)
-          if (entry.owned) void entry.sender.disconnect().catch(() => {})
-        }
+        evict = dropped && (!guard.aborted || guard.reason?.name === 'TimeoutError')
         throw error
       } finally {
-        entry.load -= 1
+        this.senderPool.release(entry, evict)
       }
     }
 
@@ -1111,8 +1367,19 @@ export class TelegramService implements TelegramServiceApi {
         return located?.size === null
       },
       dispose: async (): Promise<void> => {
+        // The senders are the service's shared pool now, reused by the next
+        // download; disposing a source only stops this source. The pool is
+        // dropped on logout, proven auth loss, a proxy change, or a stall
+        // recovery's dropConnections().
         sourceDisposed = true
-        await disposePool()
+      },
+      dropConnections: async (): Promise<void> => {
+        // A stall recovery wants fresh connections: drop this file's DC pool
+        // and await the disconnects, so replacements do not overlap the old
+        // pool still closing.
+        // Never located: this source opened no senders, and dropping with
+        // no DC would drop every other download's pool too.
+        if (located) await this.dropSenderPool(located.dcId)
       },
       refresh: async (): Promise<void> => {
         // The reference went stale (Telegram's expire within a day): find the message again,
@@ -1120,40 +1387,110 @@ export class TelegramService implements TelegramServiceApi {
         // telegramTransfer.ts.
         located = await locateNow()
       },
-      async request(
+      request: async (
         offset: number,
         limit: number,
         signal: AbortSignal,
         interfaceId?: string
-      ): Promise<Buffer> {
+      ): Promise<Buffer> => {
         if (sourceDisposed) {
           throw new TelegramFileError('other', 'This download was stopped.')
         }
         if (!located) located = await locateNow()
         // A hung connection must not hold a reader past half a minute; the transfer retries
         // on this connection if it recovers, or the pool replaces it if it doesn't.
-        const guard = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+        const attempt: Attempt = { generation: this.generationOf(located!.dcId) }
+        const freshGuard = (): AbortSignal => AbortSignal.any([signal, AbortSignal.timeout(30_000)])
         try {
-          return await requestChunk(offset, limit, guard, interfaceId)
+          return await requestChunk(offset, limit, freshGuard(), attempt, interfaceId)
         } catch (error) {
           if (error instanceof TelegramFileError || signal.aborted) throw error
           if (isAuthLossError(error)) {
-            // Telegram rejected the login itself. The dialog goes back to sign-in — the stored
-            // session is dead server-side either way, so it's cleared rather than reconnected
-            // (and failing) at every launch.
-            await authLoss(error, located?.dcId)
-            throw new TelegramFileError(
-              'auth',
-              'This Telegram session signed out. Sign in again.',
-              undefined,
-              error
-            )
+            // A file-DC key died. That is not proof the login died — probe
+            // the main connection before even thinking about signing out.
+            // A reader whose pool was already rebuilt by another reader's
+            // recovery just retries on the new pool.
+            const retry = (): Promise<Buffer> =>
+              requestChunk(
+                offset,
+                limit,
+                freshGuard(),
+                { generation: this.generationOf(located!.dcId) },
+                interfaceId
+              )
+            try {
+              if (attempt.generation !== this.generationOf(located!.dcId)) {
+                try {
+                  return await retry()
+                } catch (retryError) {
+                  if (!isAuthLossError(retryError)) throw retryError
+                }
+              }
+              const recovered = await handleFileAuthError({
+                // One probe and one pool rebuild per incident, shared by
+                // every reader that hit the dead keys together.
+                probe: () =>
+                  this.recoveryFor(located!.dcId).run(async () => {
+                    const result = await this.probeMain()
+                    // Drop once per incident: if the generation already
+                    // moved, another reader's recovery rebuilt this pool
+                    // and dropping again would kill its fresh senders.
+                    if (
+                      result === 'alive' &&
+                      attempt.generation === this.generationOf(located!.dcId)
+                    ) {
+                      await this.dropSenderPool(located!.dcId)
+                    }
+                    return result
+                  }),
+                dropPool: async () => {},
+                retry,
+                onAuthDead: () => this.authLoss(error, 'file download', located?.dcId),
+                isAuthError: isAuthLossError
+              })
+              this.diag('file-auth-recovered', {
+                dc: located?.dcId ?? 'unknown',
+                pool: this.senderPool.size()
+              })
+              return recovered
+            } catch (recoveryError) {
+              if (recoveryError instanceof AuthDeadError) {
+                throw new TelegramFileError(
+                  'auth',
+                  'This Telegram session signed out. Sign in again.',
+                  undefined,
+                  error
+                )
+              }
+              if (recoveryError instanceof AuthTransientError) {
+                this.diag('file-auth-recovered', {
+                  dc: located?.dcId ?? 'unknown',
+                  pool: this.senderPool.size()
+                })
+                throw new TelegramFileError(
+                  'network',
+                  'Telegram rejected a download connection; the session was kept and the chunk will be retried.',
+                  undefined,
+                  error
+                )
+              }
+              if (recoveryError instanceof TelegramFileError || signal.aborted) {
+                throw recoveryError
+              }
+              throw asFileError(recoveryError)
+            }
           }
           if (error instanceof FileMigrateError) {
             // The connections target the wrong DC now: drop them and follow the file.
-            await disposePool()
+            await this.dropSenderPool(located?.dcId)
             located = { ...located!, dcId: error.newDc }
-            return await requestChunk(offset, limit, guard, interfaceId)
+            return await requestChunk(
+              offset,
+              limit,
+              freshGuard(),
+              { generation: this.generationOf(located!.dcId) },
+              interfaceId
+            )
           }
           throw asFileError(error)
         }
@@ -1170,12 +1507,10 @@ export class TelegramService implements TelegramServiceApi {
     fileDcId?: number
   ): Promise<void> {
     const mainDcId = this.client?.session.dcId
-    await appendFile(
-      AUTH_LOSS_LOG_PATH(),
+    await this.appendLog(
       `${new Date().toISOString()} context=${context} error=${authErrorCode(error)} ` +
-        `mainDc=${mainDcId ?? 'unknown'} fileDc=${fileDcId ?? 'unknown'}\n`,
-      { encoding: 'utf-8', mode: 0o600 }
-    ).catch(() => {})
+        `mainDc=${mainDcId ?? 'unknown'} fileDc=${fileDcId ?? 'unknown'}\n`
+    )
   }
 
   /** Telegram rejected the login itself (a revoked or expired session, or a killed key): the
@@ -1184,38 +1519,46 @@ export class TelegramService implements TelegramServiceApi {
   private async authLoss(
     error: unknown,
     context: 'file download' | 'listing',
-    fileDcId?: number
+    fileDcId?: number,
+    expectedClient?: TelegramClient
   ): Promise<void> {
-    await this.logAuthLoss(error, context, fileDcId)
-    this.qrAbort?.abort()
-    try {
-      await this.client?.disconnect()
-    } catch {
-      // Same.
-    }
-    this.client = undefined
-    this.phoneCodeHash = undefined
-    const credentials = this.credentials
-    this.auth = {
-      signedIn: false,
-      awaitingCode: false,
-      awaitingPassword: false,
-      bundled: BUNDLED_CREDENTIALS !== undefined,
-      hasOwnKeys: this.usingOwnKeys,
-      ...(credentials && {
-        apiId: credentials.apiId,
-        phone: credentials.phone
+    // One sign-out however many readers report it together (five did, on
+    // 2026-12-21), serialized with the rest of the lifecycle, one log line.
+    await this.authLossFlight.run(() =>
+      this.lifecycle.run(async () => {
+        if (this.sessionCleared) return
+        // A stale report from a previous login must not clear the new one.
+        if (expectedClient && this.client !== expectedClient) return
+        this.sessionCleared = true
+        await this.logAuthLoss(error, context, fileDcId)
+        await this.dropSenderPool()
+        this.qrAbort?.abort()
+        await this.disconnectClient(this.client)
+        this.client = undefined
+        this.phoneCodeHash = undefined
+        const credentials = this.credentials
+        this.auth = {
+          signedIn: false,
+          awaitingCode: false,
+          awaitingPassword: false,
+          bundled: BUNDLED_CREDENTIALS !== undefined,
+          hasOwnKeys: this.usingOwnKeys,
+          ...(credentials && {
+            apiId: credentials.apiId,
+            phone: credentials.phone
+          })
+        }
+        if (credentials) {
+          await saveStore({
+            credentials: seal(JSON.stringify(credentials)),
+            ownKeys: this.usingOwnKeys === true || undefined
+          }).catch(() => {})
+        } else {
+          await rm(STORE_PATH(), { force: true }).catch(() => {})
+        }
+        this.onChange?.(this.authState())
       })
-    }
-    if (credentials) {
-      await saveStore({
-        credentials: seal(JSON.stringify(credentials)),
-        ownKeys: this.usingOwnKeys === true || undefined
-      }).catch(() => {})
-    } else {
-      await rm(STORE_PATH(), { force: true }).catch(() => {})
-    }
-    this.onChange?.(this.authState())
+    )
   }
 
   /** One fresh connection to `dcId` under this login: a GramJS exported sender, connected and
@@ -1245,6 +1588,7 @@ export class TelegramService implements TelegramServiceApi {
       getSender(dcId: number): Promise<MTProtoSender>
     }
     let sender: MTProtoSender | undefined
+    let connecting: Promise<void> | undefined
     try {
       sender = internals._createExportedSender(dcId)
       // The data center's address; an existing key for it says to ask the -1 test DC list
@@ -1265,7 +1609,7 @@ export class TelegramService implements TelegramServiceApi {
       })
       // A connection attempt that hangs (an unreachable DC) must not hold the download; the
       // loser of the race is disconnected and the client's shared sender carries on instead.
-      const connecting = (async (): Promise<void> => {
+      connecting = (async (): Promise<void> => {
         await sender!.connect(connection, false)
         // Another data center needs this login's authorization exported to it — per sender,
         // with the client's own identity copied in rather than its shared init object.
@@ -1293,14 +1637,14 @@ export class TelegramService implements TelegramServiceApi {
         }
         ;(sender as unknown as { dcId: number }).dcId = dcId
       })()
-      void connecting.catch(() => {})
+      void connecting!.catch(() => {})
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(
           () => reject(new Error('Timed out connecting to Telegram')),
           15_000
         )
         timer.unref()
-        connecting.then(
+        connecting!.then(
           () => {
             clearTimeout(timer)
             resolve()
@@ -1314,9 +1658,20 @@ export class TelegramService implements TelegramServiceApi {
       return { sender, owned: true }
     } catch (cause) {
       void cause // the shared sender's failure below is the one reported
-      if (sender) void sender.disconnect().catch(() => {})
+      if (sender) {
+        const doomed = sender
+        void doomed.disconnect().catch(() => {})
+        // The connect may still land and authorize after the timeout:
+        // disconnect again whenever it settles, so it cannot live orphaned.
+        void connecting?.then(
+          () => doomed.disconnect().catch(() => {}),
+          () => {}
+        )
+      }
       try {
-        return { sender: await internals.getSender(dcId), owned: false }
+        // Bounded: an unbounded fallback would hold its pool slot forever.
+        const shared = await raceSignal(internals.getSender(dcId), AbortSignal.timeout(15_000))
+        return { sender: shared, owned: false }
       } catch (fallbackCause) {
         const error = proxyError(this.proxy, fallbackCause)
         throw new TelegramFileError('network', error.message, undefined, error)

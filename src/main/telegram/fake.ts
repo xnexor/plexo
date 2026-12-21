@@ -188,6 +188,8 @@ export class FakeTelegramService implements TelegramServiceApi {
 
   async setProxy(): Promise<void> {}
 
+  setReaderCount(): void {}
+
   /** Nothing to restore: a fresh fake starts signed out, and the spec signs in. */
   async restore(): Promise<void> {}
 

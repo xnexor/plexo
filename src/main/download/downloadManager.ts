@@ -582,6 +582,7 @@ export class DownloadManager {
     if (proxyChanged) await this.telegram.setProxy(this.proxy).catch(() => {})
     this.networkPreferences = settings.networkPreferences ?? {}
     this.telegramReaderCount = settings.telegramReaderCount ?? DEFAULT_TELEGRAM_READER_COUNT
+    this.telegram.setReaderCount(this.telegramReaderCount)
     this.downloadSchedule = settings.downloadSchedule
     this.scheduleLoaded = true
     const enrollmentChanged: DownloadRuntime[] = []

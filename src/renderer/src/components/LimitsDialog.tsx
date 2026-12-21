@@ -599,9 +599,10 @@ function GeneralPage({
       <section className={sectionClass}>
         <h4 className={headingClass}>Telegram connections per download</h4>
         <p className={hintClass}>
-          12 is the measured default over the proxy route; 16 was no faster. More connections may
-          still help on a faster line, but Telegram may cap a non-Premium account. On fragile
-          networks, 4 is calmer and may stall less.
+          8 is the default, the original Plexo count. 12 measured faster over the proxy route and 16
+          was no faster, but more parallel connections can strain the Telegram session on a fragile
+          route. More connections may still help on a faster line, but Telegram may cap a
+          non-Premium account. On fragile networks, 4 is calmer and may stall less.
         </p>
         <ToggleGroup
           value={[String(telegramReaderCount)]}

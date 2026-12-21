@@ -64,6 +64,17 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   opening _New download_ with its `telegram://saved-messages/…` link (which
   removed the entry from Needs attention and could not start over from
   there). A whole failed batch can be selected and retried at once.
+- **A dead download connection no longer signs you out (babak.17).** babak.16
+  logged the exact sign-out cause (`telegram-auth-loss.log`): the file-DC
+  sender keys died (`AUTH_KEY_UNREGISTERED`, file DC4, main DC1) and the app
+  cleared the whole session without checking the main connection. Now the
+  client lifecycle is serialized (no duplicate clients on one auth key),
+  file senders live in one shared per-DC pool capped at the chosen reader
+  count and reused across downloads (abandoned creations are disconnected,
+  never leaked), and a file-DC auth error probes the main connection first:
+  alive means the pool is rebuilt and the chunk retried with the session
+  kept; only a main-DC auth rejection signs out, once, with one log line.
+  Secret-free diagnostics counters join the same log.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
   gives up; building a connection and locating the file are time-bounded, a
@@ -94,10 +105,11 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   downloads already running or paused — a network switched off there stops being used
   by them too (what it already delivered stays credited to it), and switching one back
   on makes it available again without starting a new download.
-- **Telegram connections per download.** _Settings → All downloads_ picks 4, 8, 12
-  (the default) or 16 Telegram readers per download, applied to running downloads
-  too: raising adds readers, lowering retires the extras with their progress kept.
-  12 is measured (2026-12-20: 8 gave ~1.2 MB/s, 12 ~1.6 MB/s, 16 no better); 4 is
+- **Telegram connections per download.** _Settings → All downloads_ picks 4, 8
+  (the default, upstream's fixed count), 12 or 16 Telegram readers per download,
+  applied to running downloads too: raising adds readers, lowering retires the
+  extras with their progress kept. 12 measured faster (2026-12-20: 8 gave
+  ~1.2 MB/s, 12 ~1.6 MB/s, 16 no better) but stays opt-in since babak.17; 4 is
   the calm setting for fragile networks. The speed meter averages over ten seconds:
   1 MiB Telegram chunks over a high-latency tunnel land in bursts seconds apart, and
   a shorter window read 0 B/s between them while progress kept jumping.
