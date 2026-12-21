@@ -11,7 +11,7 @@ import type { MTProtoSender } from 'telegram/network'
 import QRCode from 'qrcode'
 import bigInt from 'big-integer'
 import { app, safeStorage } from 'electron'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { createProxyConnection } from '../network/proxyTunnel'
@@ -36,6 +36,11 @@ import type {
  */
 
 const STORE_PATH = (): string => join(app.getPath('userData'), 'telegram-auth.json')
+
+/** Where a dead session's exact cause is appended, one line per loss — the code Telegram
+ * actually sent, so a sign-out is diagnosed from evidence instead of guessed at. Codes and
+ * DC ids only: never the session, credentials, phone or api hash. */
+const AUTH_LOSS_LOG_PATH = (): string => join(app.getPath('userData'), 'telegram-auth-loss.log')
 
 /** Listing page size, and the most messages one listing request may return. */
 const LIST_PAGE = 50
@@ -309,6 +314,15 @@ const isAuthLossError = (error: unknown): boolean =>
       describeError(error)
   )
 
+/** The raw RPC code of an auth-loss error, for the log — the code token only, so nothing
+ * else an error message might carry ever lands in the file. */
+function authErrorCode(error: unknown): string {
+  const raw =
+    (error as { errorMessage?: string; message?: string } | null)?.errorMessage ??
+    describeError(error)
+  return raw.match(/[A-Z][A-Z0-9_]{2,}/)?.[0] ?? 'unknown'
+}
+
 /**
  * GramJS's PromisedNetSockets shape (connect/read/readExactly/readAll/write/close), but
  * the raw socket is tunnelled through an HTTP/HTTPS proxy (proxyTunnel.ts) — GramJS's own
@@ -554,6 +568,9 @@ export class TelegramService implements TelegramServiceApi {
     } catch (error) {
       // A dead session is a sign-in prompt, not an error; a proxy that isn't there
       // (v2rayN not running yet) says so, and the session stays saved either way.
+      // The exact code of a dead session is logged either way — diagnosis only,
+      // the handling is unchanged.
+      if (isAuthLossError(error)) await this.logAuthLoss(error, 'restore')
       this.client = undefined
       if (this.proxy.enabled) this.auth = { ...this.auth, error: describeError(error) }
     }
@@ -875,7 +892,7 @@ export class TelegramService implements TelegramServiceApi {
       })
     } catch (error) {
       if (isAuthLossError(error)) {
-        await this.authLoss()
+        await this.authLoss(error, 'listing')
         throw new TelegramFileError(
           'auth',
           'This Telegram session signed out. Sign in again.',
@@ -982,7 +999,8 @@ export class TelegramService implements TelegramServiceApi {
    * work with TUN off while the rest of the computer stays direct. */
   async fileSource(messageId: number): Promise<TelegramFileSource> {
     // The returned source object's methods call back into the service through this.
-    const authLoss = (): Promise<void> => this.authLoss()
+    const authLoss = (error: unknown, fileDcId?: number): Promise<void> =>
+      this.authLoss(error, 'file download', fileDcId)
     const client = await this.ready()
     let located: LocatedMedia | null = null
     let locating: Promise<LocatedMedia> | undefined
@@ -1123,7 +1141,7 @@ export class TelegramService implements TelegramServiceApi {
             // Telegram rejected the login itself. The dialog goes back to sign-in — the stored
             // session is dead server-side either way, so it's cleared rather than reconnected
             // (and failing) at every launch.
-            await authLoss()
+            await authLoss(error, located?.dcId)
             throw new TelegramFileError(
               'auth',
               'This Telegram session signed out. Sign in again.',
@@ -1143,10 +1161,32 @@ export class TelegramService implements TelegramServiceApi {
     }
   }
 
+  /** Appends the exact cause of a dead session to the log — timestamp, where it was
+   * detected, Telegram's code, and the DC ids, nothing secret. Diagnosis only: it
+   * changes no connection or download behaviour. */
+  private async logAuthLoss(
+    error: unknown,
+    context: 'file download' | 'listing' | 'restore',
+    fileDcId?: number
+  ): Promise<void> {
+    const mainDcId = this.client?.session.dcId
+    await appendFile(
+      AUTH_LOSS_LOG_PATH(),
+      `${new Date().toISOString()} context=${context} error=${authErrorCode(error)} ` +
+        `mainDc=${mainDcId ?? 'unknown'} fileDc=${fileDcId ?? 'unknown'}\n`,
+      { encoding: 'utf-8', mode: 0o600 }
+    ).catch(() => {})
+  }
+
   /** Telegram rejected the login itself (a revoked or expired session, or a killed key): the
    * dialog goes back to sign-in, the api registration stays so the QR still leads, and the
    * dead session is cleared so a relaunch doesn't reconnect (and fail) every time. */
-  private async authLoss(): Promise<void> {
+  private async authLoss(
+    error: unknown,
+    context: 'file download' | 'listing',
+    fileDcId?: number
+  ): Promise<void> {
+    await this.logAuthLoss(error, context, fileDcId)
     this.qrAbort?.abort()
     try {
       await this.client?.disconnect()
