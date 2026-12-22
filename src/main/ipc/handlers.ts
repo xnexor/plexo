@@ -395,6 +395,9 @@ export function registerIpcHandlers(
   handle('setAutoUpdate', (_event, on) => setAutoUpdate(on === true))
 
   handle('telegramState', () => telegram.authState())
+  handle('telegramRestore', async () => {
+    await telegram.restore()
+  })
   handle('telegramStartLogin', async (_event, credentials) => {
     await telegram.startLogin(credentials)
   })

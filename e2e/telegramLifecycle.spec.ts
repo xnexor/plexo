@@ -6,6 +6,7 @@ import {
   isAuthLossCode,
   Mutex,
   probeResultOf,
+  restoreRetryDelayMs,
   SingleFlight
 } from '../src/main/telegram/lifecycle'
 import { SenderPool } from '../src/main/telegram/senderPool'
@@ -361,5 +362,114 @@ test.describe('shared sender pool @smoke', () => {
     await Promise.all([first, second])
     expect(secondDone).toBe(true)
     expect(pool.size(4)).toBe(0)
+  })
+})
+
+test.describe('babak.18 churn and unreachable state @smoke', () => {
+  test('transient failures keep the sender; repeated ones retire it; success resets', async () => {
+    const pool = new SenderPool<FakeSender>(() => 8, undefined, { maxTransientFailures: 3 })
+    let created = 0
+    const create = async (): Promise<{ sender: FakeSender; owned: boolean }> => {
+      created += 1
+      return { sender: new FakeSender(), owned: true }
+    }
+    const guard = new AbortController().signal
+    // Two tunnel drops: same sender reacquired, nothing rebuilt.
+    for (let i = 0; i < 2; i++) {
+      const entry = await pool.acquire(4, guard, create)
+      pool.release(entry, 'transient')
+    }
+    expect(created).toBe(1)
+    expect(pool.size(4)).toBe(1)
+    // A landed chunk resets the count.
+    const ok = await pool.acquire(4, guard, create)
+    pool.release(ok, 'ok')
+    for (let i = 0; i < 2; i++) {
+      const entry = await pool.acquire(4, guard, create)
+      pool.release(entry, 'transient')
+    }
+    expect(pool.size(4)).toBe(1)
+    // Third in a row retires it; the next acquire rebuilds exactly one.
+    const last = await pool.acquire(4, guard, create)
+    pool.release(last, 'transient')
+    await expect.poll(() => pool.size(4)).toBe(0)
+    const rebuilt = await pool.acquire(4, guard, create)
+    expect(created).toBe(2)
+    pool.release(rebuilt, 'ok')
+  })
+
+  test('creations are gated per DC, not stormed by every reader', async () => {
+    const pool = new SenderPool<FakeSender>(() => 8, undefined, { maxConcurrentCreations: 2 })
+    let inFlight = 0
+    let peak = 0
+    const create = async (): Promise<{ sender: FakeSender; owned: boolean }> => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await tick(20)
+      inFlight -= 1
+      return { sender: new FakeSender(), owned: true }
+    }
+    const guard = new AbortController().signal
+    const entries = await Promise.all(
+      Array.from({ length: 8 }, () => pool.acquire(4, guard, create))
+    )
+    expect(peak).toBeLessThanOrEqual(2)
+    expect(pool.size(4)).toBe(8)
+    for (const entry of entries) pool.release(entry, 'ok')
+  })
+
+  test('a failed creation cools the DC down with doubling backoff', async () => {
+    let now = 0
+    const sleeps: number[] = []
+    const pool = new SenderPool<FakeSender>(() => 8, undefined, {
+      createBackoffBaseMs: 1_000,
+      createBackoffMaxMs: 15_000,
+      now: () => now,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        now += ms
+      }
+    })
+    const guard = new AbortController().signal
+    let attempts = 0
+    const failing = async (): Promise<{ sender: FakeSender; owned: boolean }> => {
+      attempts += 1
+      throw new Error('tunnel down')
+    }
+    await expect(pool.acquire(4, guard, failing)).rejects.toThrow('tunnel down')
+    // Next creation waits the first cooldown before even trying.
+    await expect(pool.acquire(4, guard, failing)).rejects.toThrow('tunnel down')
+    expect(sleeps).toEqual([1_000])
+    // And the doubled one after that.
+    await expect(pool.acquire(4, guard, failing)).rejects.toThrow('tunnel down')
+    expect(sleeps).toEqual([1_000, 2_000])
+    expect(attempts).toBe(3)
+    // The next creation waits the 4s cooldown, then succeeds and clears it.
+    const entry = await pool.acquire(4, guard, async () => ({
+      sender: new FakeSender(),
+      owned: true
+    }))
+    pool.release(entry, 'ok')
+    const again = await pool.acquire(4, guard, async () => ({
+      sender: new FakeSender(),
+      owned: true
+    }))
+    expect(sleeps).toEqual([1_000, 2_000, 4_000])
+    pool.release(again, 'ok')
+  })
+
+  test('restore retry backoff doubles and caps; only auth codes sign out', () => {
+    expect(restoreRetryDelayMs(0)).toBe(15_000)
+    expect(restoreRetryDelayMs(1)).toBe(30_000)
+    expect(restoreRetryDelayMs(2)).toBe(60_000)
+    expect(restoreRetryDelayMs(3)).toBe(120_000)
+    expect(restoreRetryDelayMs(10)).toBe(120_000)
+    // The classification restore() uses: network failures are 'unreachable',
+    // never a sign-in prompt.
+    expect(probeResultOf(new Error('Proxy socks5://127.0.0.1:10809 unreachable'))).toBe('network')
+    expect(probeResultOf(new Error('The operation was aborted due to timeout'))).toBe('network')
+    expect(probeResultOf(Object.assign(new Error('x'), { errorMessage: 'SESSION_REVOKED' }))).toBe(
+      'auth-dead'
+    )
   })
 })

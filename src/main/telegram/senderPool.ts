@@ -13,6 +13,16 @@
  * releases it. Retiring senders still count toward the cap while they close,
  * so replacements cannot overshoot the socket count during churn.
  *
+ * babak.18: a transient network failure no longer evicts a sender on the
+ * spot. GramJS senders auto-reconnect with the same auth key and resend
+ * pending requests; disconnecting one for a tunnel drop fought that and
+ * minted a replacement (connect + authorization export/import) per reader
+ * per drop — dozens of creations in minutes on 2026-12-21. A sender now
+ * retires only after several consecutive transient failures with no chunk
+ * landing in between. Creations are also gated (few at a time per DC) and
+ * cool down with backoff after a failed creation, so a flapping tunnel is
+ * probed calmly instead of stormed by every reader at once.
+ *
  * Kept free of GramJS so the e2e suite can drive it with fake senders.
  */
 
@@ -27,6 +37,8 @@ export interface SenderPoolEntry<S extends PoolSender> {
   owned: boolean
   dcId: number
   load: number
+  /** Consecutive transient chunk failures with no success between them. */
+  failures: number
   retiring: boolean
   disconnectStarted: boolean
 }
@@ -39,6 +51,21 @@ export type SenderPoolEvent =
 
 const DISCONNECT_TIMEOUT_MS = 5_000
 
+export interface SenderPoolOptions {
+  /** Creations allowed in flight at once, per DC. */
+  maxConcurrentCreations?: number
+  /** First creation-failure cooldown; doubles per consecutive failure. */
+  createBackoffBaseMs?: number
+  createBackoffMaxMs?: number
+  /** Consecutive transient failures before a sender retires. */
+  maxTransientFailures?: number
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+}
+
+/** How a chunk that held a sender ended, as release() acts on it. */
+export type SenderOutcome = 'ok' | 'transient' | 'evict' | 'neutral'
+
 export class SenderPool<S extends PoolSender> {
   private entries: Array<SenderPoolEntry<S>> = []
   /** Creations in flight, per DC. They count toward the cap from the moment
@@ -47,11 +74,34 @@ export class SenderPool<S extends PoolSender> {
   /** Drops in flight, so a concurrent drop of the same DC awaits the same
    * disconnects instead of returning while the old pool is still closing. */
   private dropFlights = new Map<string, Promise<void>>()
+  /** Creations actually connecting right now, per DC (the gate), and the
+   * FIFO of creations waiting for a gate slot. */
+  private creating = new Map<number, number>()
+  private createWaiters = new Map<
+    number,
+    Array<{ resolve: () => void; reject: (error: unknown) => void }>
+  >()
+  /** Creation failures per DC: count and when the next creation may start. */
+  private createFailures = new Map<number, { count: number; nextAt: number }>()
+  private readonly maxConcurrentCreations: number
+  private readonly createBackoffBaseMs: number
+  private readonly createBackoffMaxMs: number
+  private readonly maxTransientFailures: number
+  private readonly now: () => number
+  private readonly sleep: (ms: number) => Promise<void>
 
   constructor(
     private readonly cap: () => number,
-    private readonly onEvent?: (event: SenderPoolEvent) => void
-  ) {}
+    private readonly onEvent?: (event: SenderPoolEvent) => void,
+    options: SenderPoolOptions = {}
+  ) {
+    this.maxConcurrentCreations = Math.max(1, options.maxConcurrentCreations ?? 2)
+    this.createBackoffBaseMs = options.createBackoffBaseMs ?? 1_000
+    this.createBackoffMaxMs = options.createBackoffMaxMs ?? 15_000
+    this.maxTransientFailures = Math.max(1, options.maxTransientFailures ?? 3)
+    this.now = options.now ?? Date.now
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+  }
 
   size(dcId?: number): number {
     return dcId === undefined
@@ -74,7 +124,9 @@ export class SenderPool<S extends PoolSender> {
   ): Promise<SenderPoolEntry<S>> {
     if (guard.aborted) throw guard.reason ?? new Error('Aborted')
     const live = this.entries.filter((entry) => entry.dcId === dcId && !entry.retiring)
-    let entry = live.find((candidate) => candidate.load === 0)
+    let entry = live
+      .filter((candidate) => candidate.load === 0)
+      .sort((a, b) => a.failures - b.failures)[0]
     if (!entry) {
       // Retiring senders still count: their sockets are closing, not closed.
       const total = this.size(dcId) + (this.pending.get(dcId) ?? 0)
@@ -117,9 +169,35 @@ export class SenderPool<S extends PoolSender> {
   ): Promise<SenderPoolEntry<S>> {
     if (guard.aborted) throw guard.reason ?? new Error('Aborted')
     this.pending.set(dcId, (this.pending.get(dcId) ?? 0) + 1)
-    // Deferred so a synchronous throw in create() is a rejection, not a
-    // leaked pending slot.
-    const creation = Promise.resolve().then(create)
+    // The gate and the failure cooldown run inside the pending slot: this
+    // creation counts toward the cap while it waits its turn, and a guard
+    // abort while waiting starts nothing (no abandoned sender). Deferred so
+    // a synchronous throw in create() is a rejection, not a leaked slot.
+    let creationStarted = false
+    const creation = (async (): Promise<{ sender: S; owned: boolean }> => {
+      const releaseSlot = await this.creationSlot(dcId, guard)
+      try {
+        await this.awaitCooldown(dcId, guard)
+        creationStarted = true
+        const created = await Promise.resolve().then(create)
+        this.createFailures.delete(dcId)
+        return created
+      } catch (error) {
+        // Only a creation that actually ran and failed cools the DC down;
+        // a guard abort while waiting for the gate/cooldown never ran.
+        if (!guard.aborted) {
+          const count = (this.createFailures.get(dcId)?.count ?? 0) + 1
+          const wait = Math.min(
+            this.createBackoffBaseMs * 2 ** (count - 1),
+            this.createBackoffMaxMs
+          )
+          this.createFailures.set(dcId, { count, nextAt: this.now() + wait })
+        }
+        throw error
+      } finally {
+        releaseSlot()
+      }
+    })()
     // The pending slot is held until the creation itself settles — not until
     // the caller gives up — so abandoned creations still count toward the cap
     // while their sockets are connecting.
@@ -154,6 +232,7 @@ export class SenderPool<S extends PoolSender> {
         owned: created.owned,
         dcId,
         load: 0,
+        failures: 0,
         retiring: false,
         disconnectStarted: false
       }
@@ -161,7 +240,7 @@ export class SenderPool<S extends PoolSender> {
       this.onEvent?.({ type: 'created', dcId, poolSize: this.size(dcId) })
       return entry
     } catch (error) {
-      if (guard.aborted) {
+      if (guard.aborted && creationStarted) {
         // The guard gave up but the creation is still running: when it
         // settles, disconnect whatever it built. Nothing leaks, and its
         // pending slot holds the cap until it settles.
@@ -185,15 +264,86 @@ export class SenderPool<S extends PoolSender> {
     else this.pending.set(dcId, left)
   }
 
-  /** The caller is done with the entry. With `evict`, the sender retires
-   * (a dead socket, a killed key): no new chunk takes it, and it disconnects
-   * when its last in-flight chunk releases it — never under another
-   * download still using it. */
-  release(entry: SenderPoolEntry<S>, evict = false): void {
+  /** The caller is done with the entry. `evict` retires the sender at once
+   * (a killed auth key): no new chunk takes it, and it disconnects when its
+   * last in-flight chunk releases it — never under another download still
+   * using it. `transient` (a tunnel drop, a chunk timeout) keeps the sender
+   * for GramJS's own reconnect; it retires only after maxTransientFailures
+   * in a row. `ok` resets that count; `neutral` (the reader was paused or
+   * stopped) changes nothing. `true` still means evict. */
+  release(entry: SenderPoolEntry<S>, outcome: SenderOutcome | boolean = 'neutral'): void {
     entry.load = Math.max(0, entry.load - 1)
-    if (evict) entry.retiring = true
+    const kind = outcome === true ? 'evict' : outcome === false ? 'neutral' : outcome
+    if (kind === 'ok') entry.failures = 0
+    if (kind === 'transient') {
+      entry.failures += 1
+      if (entry.failures >= this.maxTransientFailures) entry.retiring = true
+    }
+    if (kind === 'evict') entry.retiring = true
     if (entry.retiring && entry.load === 0) {
       void this.disconnect(entry)
+    }
+  }
+
+  /** Waits for one of the DC's creation slots; the returned function frees
+   * it for the next waiter. A guard abort while queued removes the waiter
+   * and starts nothing. */
+  private async creationSlot(dcId: number, guard: AbortSignal): Promise<() => void> {
+    if (guard.aborted) throw guard.reason ?? new Error('Aborted')
+    const running = this.creating.get(dcId) ?? 0
+    if (running >= this.maxConcurrentCreations) {
+      await new Promise<void>((resolve, reject) => {
+        const waiter = { resolve, reject }
+        const queue = this.createWaiters.get(dcId) ?? []
+        queue.push(waiter)
+        this.createWaiters.set(dcId, queue)
+        guard.addEventListener(
+          'abort',
+          () => {
+            const at = queue.indexOf(waiter)
+            if (at >= 0) {
+              queue.splice(at, 1)
+              reject(guard.reason ?? new Error('Aborted'))
+            }
+          },
+          { once: true }
+        )
+      })
+      // Woken with the slot already counted for us (see the release below).
+    } else {
+      this.creating.set(dcId, running + 1)
+    }
+    let freed = false
+    return () => {
+      if (freed) return
+      freed = true
+      const queue = this.createWaiters.get(dcId) ?? []
+      const next = queue.shift()
+      if (next) {
+        // Hand the slot straight over; the count stays where it is.
+        next.resolve()
+      } else {
+        const left = (this.creating.get(dcId) ?? 1) - 1
+        if (left <= 0) this.creating.delete(dcId)
+        else this.creating.set(dcId, left)
+      }
+    }
+  }
+
+  /** Waits out the DC's creation-failure cooldown, abortably. */
+  private async awaitCooldown(dcId: number, guard: AbortSignal): Promise<void> {
+    for (;;) {
+      if (guard.aborted) throw guard.reason ?? new Error('Aborted')
+      const wait = (this.createFailures.get(dcId)?.nextAt ?? 0) - this.now()
+      if (wait <= 0) return
+      await Promise.race([
+        this.sleep(wait),
+        new Promise<never>((_resolve, reject) => {
+          guard.addEventListener('abort', () => reject(guard.reason ?? new Error('Aborted')), {
+            once: true
+          })
+        })
+      ])
     }
   }
 

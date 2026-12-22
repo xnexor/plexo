@@ -89,6 +89,8 @@ export interface IpcContract {
   dismissLink: { args: [id: string]; result: void }
   /** Where Telegram sign-in stands (see TelegramAuthState). */
   telegramState: { args: []; result: TelegramAuthState }
+  /** Retries restoring the stored Telegram session (the unreachable dialog's Retry). */
+  telegramRestore: { args: []; result: void }
   /** Connects with the user's own credentials and sends a login code to `credentials.phone`. */
   telegramStartLogin: { args: [credentials: TelegramCredentials]; result: void }
   /** Starts a QR sign-in: the dialog gets rotating login tokens to render, until scanned. */

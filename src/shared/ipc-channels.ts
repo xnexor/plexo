@@ -44,6 +44,7 @@ export const IpcChannels = {
   checkForUpdates: 'update:check',
   setAutoUpdate: 'update:set-auto',
   telegramState: 'telegram:state',
+  telegramRestore: 'telegram:restore',
   telegramStartLogin: 'telegram:start-login',
   telegramStartQrLogin: 'telegram:start-qr-login',
   telegramSubmitCode: 'telegram:submit-code',

@@ -23,6 +23,7 @@ import {
   isAuthLossCode,
   Mutex,
   probeResultOf,
+  restoreRetryDelayMs,
   SingleFlight,
   type MainProbeResult
 } from './lifecycle'
@@ -527,6 +528,17 @@ export class TelegramService implements TelegramServiceApi {
   /** One main-connection probe (and pool rebuild) per file-DC auth incident,
    * keyed by DC so concurrent incidents on two DCs each rebuild their pool. */
   private readonly recoveryFlights = new Map<number, SingleFlight<MainProbeResult>>()
+  /** One session restore at a time, however it was triggered (launch, the
+   * dialog's Retry, the unreachable backoff timer). */
+  private readonly restoreFlight = new SingleFlight<void>()
+  private restoreTimer: ReturnType<typeof setTimeout> | undefined
+  private restoreAttempts = 0
+  /** Bumped when sign-in state is deliberately replaced (login, logout,
+   * proven auth loss) so a restore already in flight cannot resurrect it. */
+  private authEpoch = 0
+  /** Serializes sender creation while a DC has no stored auth key yet, so
+   * exactly one creation mints it and the rest reuse it (see createSender). */
+  private readonly keyMintMutexes = new Map<number, Mutex>()
   /** Set once the stored session has been cleared, until the next sign-in:
    * late auth errors from the same incident must not log a second loss. */
   private sessionCleared = false
@@ -658,18 +670,51 @@ export class TelegramService implements TelegramServiceApi {
       await this.disconnectClient(client)
       try {
         await this.openWithSessionLocked(session)
-        this.auth = { ...this.auth, error: undefined }
+        this.auth = { ...this.auth, sessionState: undefined, error: undefined }
       } catch (error) {
+        // The session is still stored; only the route failed. That is
+        // 'unreachable', never a sign-in prompt, and restore retries it.
         this.client = undefined
-        this.auth = { ...this.auth, signedIn: false, error: describeError(error) }
+        this.auth = {
+          ...this.auth,
+          signedIn: false,
+          sessionState: 'unreachable',
+          error: describeError(error)
+        }
+        this.scheduleRestoreRetry()
       }
       this.onChange?.(this.authState())
     })
   }
 
   /** Reads the stored credentials and session and, if there is one, reconnects in the
-   * background — its answer (signed in, or the session was revoked) pushes when it lands. */
+   * background — its answer (signed in, unreachable, or the session was revoked) pushes
+   * when it lands. One restore at a time; an unreachable stored session retries itself
+   * with backoff instead of presenting as signed out. */
   async restore(): Promise<void> {
+    if (this.auth.signedIn) return
+    return this.restoreFlight.run(() => this.restoreOnce())
+  }
+
+  private scheduleRestoreRetry(): void {
+    if (this.restoreTimer) return
+    const delay = restoreRetryDelayMs(this.restoreAttempts)
+    this.restoreAttempts += 1
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = undefined
+      void this.restore().catch(() => {})
+    }, delay)
+    this.restoreTimer.unref?.()
+  }
+
+  private cancelRestoreRetry(): void {
+    if (this.restoreTimer) clearTimeout(this.restoreTimer)
+    this.restoreTimer = undefined
+    this.restoreAttempts = 0
+  }
+
+  private async restoreOnce(): Promise<void> {
+    const epoch = this.authEpoch
     const stored = await loadStore()
     const credentials = stored.credentials
       ? (JSON.parse(unseal(stored.credentials) ?? 'null') as TelegramCredentials | null)
@@ -691,30 +736,57 @@ export class TelegramService implements TelegramServiceApi {
       phone: credentials.phone
     }
     if (!stored.session) {
+      this.cancelRestoreRetry()
       this.onChange?.(this.authState())
       return
     }
+    // A stored session exists: until Telegram itself rejects it, this is
+    // 'restoring'/'unreachable', never the sign-in dialog (babak.18).
+    this.auth = { ...this.auth, sessionState: 'restoring', error: undefined }
+    this.onChange?.(this.authState())
     let opened: TelegramClient | undefined
     try {
       opened = await this.openWithSession(unseal(stored.session) ?? '')
-      const me = await opened.getMe()
+      const me = await raceSignal(opened.getMe(), AbortSignal.timeout(15_000))
+      if (epoch !== this.authEpoch) return
       this.sessionCleared = false
+      this.cancelRestoreRetry()
       this.auth = {
         ...this.auth,
         signedIn: true,
+        sessionState: undefined,
+        error: undefined,
         userName: userNameOf(me)
       }
+      this.diag('session-restored')
     } catch (error) {
-      // A dead session is a sign-in prompt, not an error; a proxy that isn't there
-      // (v2rayN not running yet) says so, and the session stays saved either way.
-      // The exact code of a dead session is logged either way — diagnosis only,
-      // the handling is unchanged.
-      if (isAuthLossError(error)) await this.logAuthLoss(error, 'restore')
+      if (epoch !== this.authEpoch) return
       // Never leave the failed client orphaned and auto-reconnecting beside
       // the next one ready() builds from the same stored session.
       if (opened && this.client === opened) this.client = undefined
       await this.disconnectClient(opened)
-      if (this.proxy.enabled) this.auth = { ...this.auth, error: describeError(error) }
+      if (isAuthLossError(error)) {
+        // Telegram rejected the stored session itself: genuinely signed
+        // out, the sign-in prompt is right, and no retry is scheduled.
+        await this.logAuthLoss(error, 'restore')
+        this.cancelRestoreRetry()
+        this.auth = {
+          ...this.auth,
+          sessionState: undefined,
+          ...(this.proxy.enabled ? { error: describeError(error) } : {})
+        }
+      } else {
+        // The tunnel/proxy is down or Telegram unreachable: the session
+        // stays saved, the dialog says so, and restore retries with
+        // backoff until the route comes back.
+        this.auth = {
+          ...this.auth,
+          sessionState: 'unreachable',
+          error: describeError(error)
+        }
+        this.diag('session-unreachable', { error: authErrorCode(error) })
+        this.scheduleRestoreRetry()
+      }
     }
     this.onChange?.(this.authState())
   }
@@ -778,6 +850,8 @@ export class TelegramService implements TelegramServiceApi {
    * so only the phone is asked for; otherwise the user's api_id/api_hash come in too. Stops
    * any QR sign-in that was waiting. */
   async startLogin(input: TelegramCredentials): Promise<void> {
+    this.cancelRestoreRetry()
+    this.authEpoch += 1
     this.qrAbort?.abort()
     // Priority: keys the user just typed, then his own stored pair, then the bundled one.
     const ownApiId = Math.floor(Number(input.apiId))
@@ -814,6 +888,7 @@ export class TelegramService implements TelegramServiceApi {
     } catch (error) {
       this.auth = {
         ...this.auth,
+        sessionState: undefined,
         awaitingCode: false,
         awaitingPassword: false,
         error: describeError(error)
@@ -828,6 +903,8 @@ export class TelegramService implements TelegramServiceApi {
    * own when bundled, else the user's from an earlier sign-in. A two-step-verification
    * account moves the dialog on to its password step after the scan. */
   async startQrLogin(): Promise<void> {
+    this.cancelRestoreRetry()
+    this.authEpoch += 1
     this.qrAbort?.abort()
     const credentials =
       this.credentials ?? (BUNDLED_CREDENTIALS ? { ...BUNDLED_CREDENTIALS, phone: '' } : undefined)
@@ -971,6 +1048,7 @@ export class TelegramService implements TelegramServiceApi {
   }
 
   private async completeSignInLocked(client: TelegramClient): Promise<void> {
+    this.cancelRestoreRetry()
     this.sessionCleared = false
     if (this.clientProxy !== JSON.stringify(this.proxy)) this.proxyRebuildNeeded = true
     // The session is the StringSession this client was built with; its base class types save()
@@ -1008,6 +1086,8 @@ export class TelegramService implements TelegramServiceApi {
   }
 
   private async logoutLocked(): Promise<void> {
+    this.cancelRestoreRetry()
+    this.authEpoch += 1
     this.qrAbort?.abort()
     await this.dropSenderPool()
     try {
@@ -1318,7 +1398,7 @@ export class TelegramService implements TelegramServiceApi {
         throw error
       }
       attempt.entry = entry
-      let evict = false
+      let outcome: 'ok' | 'transient' | 'evict' | 'neutral' = 'neutral'
       try {
         // The main client may have been rebuilt since this source opened; the
         // sender carries its own authorization, so invoke through the current
@@ -1341,24 +1421,31 @@ export class TelegramService implements TelegramServiceApi {
             'Telegram served this file from a CDN, which Plexo can’t fetch.'
           )
         }
+        outcome = 'ok'
         return result.bytes
       } catch (error) {
-        // A connection that timed out, dropped, or had its key killed is
-        // dropped from the pool: the next acquire builds a fresh one instead
-        // of retrying over the same dead socket (or dead key) until the
-        // reader gives up. (The reader's own abort leaves it be — the run
-        // is ending.)
-        const dropped =
+        // babak.18: only a killed auth key evicts a sender at once. A
+        // transient failure (tunnel drop, chunk timeout, closed socket)
+        // keeps it — GramJS auto-reconnects the sender with the same key
+        // and resends pending requests, while evicting minted a fresh
+        // sender per reader per drop and churned the pool to nothing.
+        // The pool retires a sender after repeated transient failures
+        // with no chunk landing. The reader's own abort (pause/stop) is
+        // neutral: the run is ending, the sender is not at fault.
+        if (isAuthLossError(error)) {
+          outcome = 'evict'
+        } else if (
           guard.reason?.name === 'TimeoutError' ||
-          isAuthLossError(error) ||
           (error instanceof TelegramFileError && error.kind === 'network') ||
           /NetSocket was closed|Connection closed|socket hang up|ECONNRESET|EPIPE/.test(
             describeError(error)
           )
-        evict = dropped && (!guard.aborted || guard.reason?.name === 'TimeoutError')
+        ) {
+          outcome = 'transient'
+        }
         throw error
       } finally {
-        this.senderPool.release(entry, evict)
+        this.senderPool.release(entry, outcome)
       }
     }
 
@@ -1374,12 +1461,18 @@ export class TelegramService implements TelegramServiceApi {
         sourceDisposed = true
       },
       dropConnections: async (): Promise<void> => {
-        // A stall recovery wants fresh connections: drop this file's DC pool
-        // and await the disconnects, so replacements do not overlap the old
-        // pool still closing.
-        // Never located: this source opened no senders, and dropping with
-        // no DC would drop every other download's pool too.
-        if (located) await this.dropSenderPool(located.dcId)
+        // babak.18: a stall/reset/resume no longer drops the sender pool.
+        // Dropping on every stall rebuilt all senders (connect + auth
+        // export/import each) exactly when the tunnel was already failing,
+        // which is the churn that kept downloads at zero. The senders
+        // auto-reconnect with their auth keys and the restarted readers
+        // reacquire them; a sender that keeps failing transiently retires
+        // through the pool, and logout/proxy-change/auth-recovery still
+        // drop the pool for real.
+        this.diag('stall-keep-pool', {
+          dc: located?.dcId ?? 'unknown',
+          pool: this.senderPool.size()
+        })
       },
       refresh: async (): Promise<void> => {
         // The reference went stale (Telegram's expire within a day): find the message again,
@@ -1440,6 +1533,20 @@ export class TelegramService implements TelegramServiceApi {
                       attempt.generation === this.generationOf(located!.dcId)
                     ) {
                       await this.dropSenderPool(located!.dcId)
+                      // The DC's stored auth key is the dead one every
+                      // sender shared: clear it once, here, so the rebuild
+                      // mints a fresh key and imports the authorization
+                      // onto it. (GramJS used to clear it racily from
+                      // inside whichever sender noticed first — see
+                      // createSender.) The main DC's key is never touched.
+                      const client = this.client
+                      if (client && (client.session.dcId ?? 0) !== located!.dcId) {
+                        ;(
+                          client.session as unknown as {
+                            setAuthKey(key: undefined, dcId: number): void
+                          }
+                        ).setAuthKey(undefined, located!.dcId)
+                      }
                     }
                     return result
                   }),
@@ -1529,6 +1636,8 @@ export class TelegramService implements TelegramServiceApi {
         if (this.sessionCleared) return
         // A stale report from a previous login must not clear the new one.
         if (expectedClient && this.client !== expectedClient) return
+        this.cancelRestoreRetry()
+        this.authEpoch += 1
         this.sessionCleared = true
         await this.logAuthLoss(error, context, fileDcId)
         await this.dropSenderPool()
@@ -1565,9 +1674,41 @@ export class TelegramService implements TelegramServiceApi {
    * authorized explicitly. The client's own connect helper is deliberately not used — it
    * writes the authorization handshake into a shared init object, so several connections
    * created at once clobber each other's handshake (AUTH_BYTES_INVALID). The connection
-   * takes the same proxy route as the main client; if building one fails, the client's
-   * shared pooled sender — same route — is the fallback. */
+   * takes the same proxy route as the main client. A failed build fails as a network
+   * error and the transfer retries with backoff (babak.18 removed the fallback to
+   * GramJS's shared borrowed sender: its internal reconnect loop kept retrying
+   * orphaned behind our timeout, another churn source on a dead tunnel). */
   private async createSender(dcId: number): Promise<{ sender: MTProtoSender; owned: boolean }> {
+    // While the DC has no stored auth key (first use, or cleared by an auth
+    // recovery), exactly one creation mints it; concurrent creations would
+    // each mint their own key and race overwriting the session's. Once a
+    // key exists every sender shares it and creations run in parallel
+    // (gated by the pool).
+    const client = await this.ready()
+    const hasKey = (): boolean =>
+      !!(
+        client.session as unknown as {
+          getAuthKey(dcId: number): { getKey(): unknown } | undefined
+        }
+      )
+        .getAuthKey(dcId)
+        ?.getKey()
+    if (!hasKey()) {
+      let mutex = this.keyMintMutexes.get(dcId)
+      if (!mutex) {
+        mutex = new Mutex()
+        this.keyMintMutexes.set(dcId, mutex)
+      }
+      let created: { sender: MTProtoSender; owned: boolean } | undefined
+      await mutex.run(async () => {
+        if (!hasKey()) created = await this.createSenderOnce(dcId)
+      })
+      if (created) return created
+    }
+    return this.createSenderOnce(dcId)
+  }
+
+  private async createSenderOnce(dcId: number): Promise<{ sender: MTProtoSender; owned: boolean }> {
     const client = await this.ready()
     const internals = client as unknown as {
       _createExportedSender(dcId: number): MTProtoSender
@@ -1591,6 +1732,15 @@ export class TelegramService implements TelegramServiceApi {
     let connecting: Promise<void> | undefined
     try {
       sender = internals._createExportedSender(dcId)
+      // GramJS wires every exported sender's bad-auth-key handler to
+      // _cleanupExportedSender, which wipes the DC's auth key from the
+      // session and disconnects the client's borrowed sender. All our
+      // senders share that one key, so the first sender to see
+      // AUTH_KEY_UNREGISTERED (or a 404) silently unregistered the key
+      // under the other seven — and under every sender built after it,
+      // until one minted a replacement. Our own recovery owns this now:
+      // probe main, drop the pool once, clear the key once, rebuild.
+      ;(sender as unknown as { _onConnectionBreak?: unknown })._onConnectionBreak = undefined
       // The data center's address; an existing key for it says to ask the -1 test DC list
       // instead, as the client's own connect helper does.
       const hasKey = !!sender.authKey?.getKey()
@@ -1636,6 +1786,7 @@ export class TelegramService implements TelegramServiceApi {
           )
         }
         ;(sender as unknown as { dcId: number }).dcId = dcId
+        ;(sender as unknown as { _authenticated: boolean })._authenticated = true
       })()
       void connecting!.catch(() => {})
       await new Promise<void>((resolve, reject) => {
@@ -1657,7 +1808,6 @@ export class TelegramService implements TelegramServiceApi {
       })
       return { sender, owned: true }
     } catch (cause) {
-      void cause // the shared sender's failure below is the one reported
       if (sender) {
         const doomed = sender
         void doomed.disconnect().catch(() => {})
@@ -1668,14 +1818,8 @@ export class TelegramService implements TelegramServiceApi {
           () => {}
         )
       }
-      try {
-        // Bounded: an unbounded fallback would hold its pool slot forever.
-        const shared = await raceSignal(internals.getSender(dcId), AbortSignal.timeout(15_000))
-        return { sender: shared, owned: false }
-      } catch (fallbackCause) {
-        const error = proxyError(this.proxy, fallbackCause)
-        throw new TelegramFileError('network', error.message, undefined, error)
-      }
+      const error = proxyError(this.proxy, cause)
+      throw new TelegramFileError('network', error.message, undefined, error)
     }
   }
 }

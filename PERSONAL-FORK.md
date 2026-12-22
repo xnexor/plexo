@@ -75,6 +75,24 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   alive means the pool is rebuilt and the chunk retried with the session
   kept; only a main-DC auth rejection signs out, once, with one log line.
   Secret-free diagnostics counters join the same log.
+- **A dead tunnel no longer churns connections or fakes a sign-out (babak.18).**
+  babak.17's live test kept the session (main probes alive, recoveries logged)
+  but downloads still stalled at zero and reopening on the dead tunnel showed
+  the sign-in/QR dialog. Causes, all in the fork's recovery paths: every
+  transient chunk failure evicted its sender, fighting GramJS's own
+  auto-reconnect and minting a replacement (connect + authorization
+  export/import) per reader per drop; stall/reset/resume dropped the whole
+  pool; creations stormed in parallel with no cooldown; a failed creation
+  fell back to GramJS's shared sender, whose internal retry loop ran
+  orphaned; and GramJS's bad-auth-key handler silently wiped the DC's shared
+  auth key from the session under the other senders. Now transient failures
+  keep the sender (retiring only after repeated failures with no chunk
+  landing), stall recovery keeps the pool, creations are gated per DC with
+  doubling cooldown after failures, exactly one creation mints a DC's auth
+  key, the key is cleared once by our own recovery instead of racily by
+  GramJS, and a stored session that cannot be reached shows 'unreachable'
+  with a Retry (and backoff auto-retry) instead of sign-in — QR only when
+  Telegram itself rejects the session or none is stored.
 - **Telegram connection drops recover.** A dropped or timed-out connection is
   dropped from the pool and rebuilt instead of being retried until the reader
   gives up; building a connection and locating the file are time-bounded, a

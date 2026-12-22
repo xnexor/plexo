@@ -83,6 +83,7 @@ const plexoApi = {
     invoke('testUsenetServer', server, backup),
 
   telegramState: () => invoke('telegramState'),
+  telegramRestore: () => invoke('telegramRestore'),
   telegramStartLogin: (credentials: TelegramCredentials) =>
     invoke('telegramStartLogin', credentials),
   telegramStartQrLogin: () => invoke('telegramStartQrLogin'),

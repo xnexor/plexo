@@ -102,3 +102,12 @@ export async function handleFileAuthError<T>(deps: {
     throw new AuthTransientError('file DC auth rejected again; main session preserved')
   }
 }
+
+/** How long before a stored session that could not be restored for network
+ * reasons is tried again: doubling from 15 s, capped at two minutes. A
+ * tunnel that comes back restores the session by itself; one that stays
+ * down is asked ever less often, never hammered — and the dialog shows
+ * 'unreachable', not a sign-in prompt, the whole time. */
+export function restoreRetryDelayMs(attempt: number): number {
+  return Math.min(15_000 * 2 ** Math.max(0, attempt), 120_000)
+}

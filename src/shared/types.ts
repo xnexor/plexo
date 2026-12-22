@@ -238,6 +238,12 @@ export interface TelegramCredentials {
  * is a stored secret either way. */
 export interface TelegramAuthState {
   signedIn: boolean
+  /** A stored session exists but could not be confirmed right now: still
+   * reconnecting, or Telegram/the proxy unreachable. This is NOT signed
+   * out — the dialog must not offer a QR/sign-in for it (babak.18: reopening
+   * on a dead tunnel showed sign-in while the session was intact). Unset
+   * when signed in, and when genuinely signed out. */
+  sessionState?: 'restoring' | 'unreachable'
   /** The release build ships Plexo's own credentials: sign in with a phone (or the QR) alone. */
   bundled?: boolean
   /** The stored api registration is the user's own (not the bundled pair) — its api_hash field

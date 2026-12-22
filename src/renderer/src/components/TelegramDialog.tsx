@@ -70,7 +70,7 @@ function TelegramPanel({ onDone }: { onDone: () => void }): React.JSX.Element {
         <div className="flex items-center justify-between gap-3">
           <DialogTitle>Telegram — Saved Messages</DialogTitle>
           <div className="flex items-center gap-1">
-            {auth?.signedIn && <SignOut />}
+            {(auth?.signedIn || auth?.sessionState) && <SignOut />}
             <Button
               type="button"
               variant="ghost"
@@ -93,9 +93,52 @@ function TelegramPanel({ onDone }: { onDone: () => void }): React.JSX.Element {
         </div>
       ) : auth.signedIn ? (
         <SavedMessagesBrowser onDone={onDone} />
+      ) : auth.sessionState ? (
+        <TelegramUnreachable auth={auth} />
       ) : (
         <TelegramLogin auth={auth} />
       )}
+    </div>
+  )
+}
+
+/** A stored session Telegram has not rejected, but the route to it is down
+ * (babak.18): say that plainly and offer a retry — never the QR/sign-in,
+ * which reads as 'signed out' and invites a needless re-login. Restore also
+ * retries by itself with backoff in main. */
+function TelegramUnreachable({ auth }: { auth: TelegramAuthState }): React.JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const restoring = auth.sessionState === 'restoring'
+  return (
+    <div className="flex flex-col items-center gap-3 px-5 py-8">
+      <p className="text-center text-[12.5px] leading-[1.5]">
+        {restoring
+          ? 'Reconnecting to Telegram with your saved session…'
+          : 'Your Telegram session is saved, but Telegram is unreachable right now — check the proxy/tunnel. You are not signed out, and no new sign-in is needed.'}
+      </p>
+      {auth.error && !restoring && (
+        <p
+          role="alert"
+          className="text-center text-[12px] leading-[1.4] text-[var(--color-danger)]"
+        >
+          {auth.error}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        disabled={busy || restoring}
+        onClick={() => {
+          setBusy(true)
+          void window.plexo
+            .telegramRestore()
+            .catch(() => {})
+            .finally(() => setBusy(false))
+        }}
+      >
+        {busy || restoring ? 'Reconnecting…' : 'Retry'}
+      </Button>
     </div>
   )
 }
