@@ -626,7 +626,10 @@ export interface AppSettings {
 /** bytes: MB/s. bits: Mbps, as internet plans and speed tests count them. */
 export type SpeedUnit = 'bytes' | 'bits'
 
-export const DOWNLOADS_AT_ONCE = { default: 2, min: 1, max: 4 }
+/** One at a time in this fork: the rest wait in the queue and start automatically. The max
+ * being 1 is what brings a count saved by an older version back to 1 on load (see
+ * sanitizeSettings), so Resume all queues instead of starting everything at once. */
+export const DOWNLOADS_AT_ONCE = { default: 1, min: 1, max: 1 }
 /** Seconds of speed history a download keeps (a sample a second), and so the span the throughput
  * chart always shows. */
 export const SPEED_HISTORY_SECONDS = 60
