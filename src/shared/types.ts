@@ -202,6 +202,10 @@ export type TelegramMediaType =
 export interface TelegramMediaItem {
   /** The message's id in Saved Messages: what a download of it is started by. */
   messageId: number
+  /** Telegram's own id for the media file (`photo:<id>` / `document:<id>`): the same when
+   * the same media is forwarded under a new message, so it recognises a duplicate the
+   * message id and (for a photo, whose size is unknown ahead) name/size cannot. */
+  fileId?: string
   type: TelegramMediaType
   fileName: string
   mimeType: string
@@ -392,6 +396,8 @@ export interface TorrentDownloadState extends DownloadStateBase {
 
 export interface TelegramDownloadState extends DownloadStateBase {
   kind: 'telegram'
+  /** Telegram's own id for the media file; unset in downloads saved before it was kept. */
+  fileId?: string
   networks: TelegramDownloadNetwork[]
   /** The connections fetching from Telegram. Unlike HTTP streams they aren't pinned to a
    * network — Telegram is always reached the way the OS routes — so their bytes are attributed
@@ -735,6 +741,8 @@ export interface StartTelegramDownloadRequest extends StartDownloadRequestBase {
    * (and again whenever Telegram says the file reference went stale). */
   messageId: number
   mediaType: TelegramMediaType
+  /** Telegram's own id for the media file, when the listing knew it. */
+  fileId?: string
 }
 
 export interface StartNzbDownloadRequest extends StartDownloadRequestBase {
