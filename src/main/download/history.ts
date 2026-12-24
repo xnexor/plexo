@@ -86,3 +86,54 @@ export function removeFromHistory(ids?: string[]): Promise<void> {
     ids ? entriesOf(current).filter((entry) => !ids.includes(entry.id)) : []
   )
 }
+
+/** One Telegram download that finished, kept for duplicate detection alone. History is
+ * capped (MAX_ENTRIES) and can be cleared, so it cannot be the only memory of what was
+ * downloaded: with more finished files than the cap, the oldest fell out of history and
+ * the Saved Messages browser offered them as new again. This ledger is not capped and
+ * survives clearing the finished list; the manager only honours an entry while its file
+ * is still where it was saved, so deleting the file makes a deliberate re-download
+ * possible again. */
+export interface TelegramLedgerEntry {
+  url: string
+  fileId?: string
+  fileName: string
+  totalBytes: number
+  bytesDownloaded: number
+  destinationPath: string
+  completedAt: number
+}
+
+function ledgerPath(): string {
+  return join(app.getPath('userData'), 'telegram-downloaded.json')
+}
+
+function isLedgerEntry(value: unknown): value is TelegramLedgerEntry {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.url === 'string' &&
+    (value.fileId === undefined || typeof value.fileId === 'string') &&
+    typeof value.fileName === 'string' &&
+    typeof value.totalBytes === 'number' &&
+    typeof value.bytesDownloaded === 'number' &&
+    typeof value.destinationPath === 'string' &&
+    typeof value.completedAt === 'number'
+  )
+}
+
+export async function listTelegramLedger(): Promise<TelegramLedgerEntry[]> {
+  const parsed = await readJson(ledgerPath()).catch(() => undefined)
+  return Array.isArray(parsed) ? parsed.filter(isLedgerEntry) : []
+}
+
+export function addToTelegramLedger(entry: TelegramLedgerEntry): Promise<void> {
+  return updateJson(ledgerPath(), (current) => {
+    const kept = (Array.isArray(current) ? current.filter(isLedgerEntry) : []).filter(
+      (other) =>
+        other.url !== entry.url &&
+        (entry.fileId === undefined || other.fileId !== entry.fileId) &&
+        other.destinationPath !== entry.destinationPath
+    )
+    return [entry, ...kept]
+  })
+}

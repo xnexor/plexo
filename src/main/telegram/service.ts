@@ -97,6 +97,7 @@ interface LocatedMedia {
   mediaType: TelegramMediaType
   fileName: string
   mimeType: string
+  fileId: string
 }
 
 function seal(value: string): string | undefined {
@@ -160,7 +161,10 @@ function describeMedia(
   messageId: number,
   media: Api.TypeMessageMedia
 ):
-  | (Omit<TelegramMediaItem, 'messageId' | 'date' | 'thumbnail'> & { media: Api.TypeMessageMedia })
+  | (Omit<TelegramMediaItem, 'messageId' | 'date' | 'thumbnail' | 'fileId'> & {
+      fileId: string
+      media: Api.TypeMessageMedia
+    })
   | null {
   if (media instanceof Api.MessageMediaPhoto) {
     const photo = media.photo
@@ -170,6 +174,7 @@ function describeMedia(
       .sort((a, b) => b.w * b.h - a.w * a.h)[0]
     return {
       type: 'photo',
+      fileId: `photo:${photo.id.toString()}`,
       fileName: defaultName('photo', messageId, 'image/jpeg'),
       mimeType: 'image/jpeg',
       totalBytes: 0,
@@ -202,6 +207,7 @@ function describeMedia(
     }
     return {
       type,
+      fileId: `document:${document.id.toString()}`,
       fileName: fileName || defaultName(type, messageId, document.mimeType),
       mimeType: document.mimeType,
       totalBytes: Number(document.size),
@@ -498,6 +504,7 @@ export interface TelegramServiceApi {
     totalBytes: number
     mimeType: string
     mediaType: TelegramMediaType
+    fileId: string
   }>
   fileSource(messageId: number): Promise<TelegramFileSource>
 }
@@ -1255,7 +1262,8 @@ export class TelegramService implements TelegramServiceApi {
           size: null,
           mediaType: 'photo',
           fileName: described.fileName,
-          mimeType: described.mimeType
+          mimeType: described.mimeType,
+          fileId: described.fileId
         }
       }
     } else if (described.media instanceof Api.MessageMediaDocument) {
@@ -1272,7 +1280,8 @@ export class TelegramService implements TelegramServiceApi {
           size: Number(document.size),
           mediaType: described.type,
           fileName: described.fileName,
-          mimeType: described.mimeType
+          mimeType: described.mimeType,
+          fileId: described.fileId
         }
       }
     }
@@ -1285,13 +1294,15 @@ export class TelegramService implements TelegramServiceApi {
     totalBytes: number
     mimeType: string
     mediaType: TelegramMediaType
+    fileId: string
   }> {
     const located = await this.locate(messageId)
     return {
       fileName: located.fileName,
       totalBytes: located.size ?? 0,
       mimeType: located.mimeType,
-      mediaType: located.mediaType
+      mediaType: located.mediaType,
+      fileId: located.fileId
     }
   }
 

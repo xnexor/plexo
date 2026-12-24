@@ -228,6 +228,7 @@ export class FakeTelegramService implements TelegramServiceApi {
     const page = older.slice(0, count)
     const items: TelegramMediaItem[] = page.map((file) => ({
       messageId: file.messageId,
+      fileId: `${file.type === 'photo' ? 'photo' : 'document'}:fake-${file.seed}`,
       type: file.type,
       fileName: file.name,
       mimeType: file.mimeType,
@@ -248,6 +249,7 @@ export class FakeTelegramService implements TelegramServiceApi {
     totalBytes: number
     mimeType: string
     mediaType: TelegramMediaType
+    fileId: string
   }> {
     const file = fakeMedia().find((entry) => entry.messageId === messageId)
     if (!file) throw new Error("That message's media is gone from Saved Messages.")
@@ -255,7 +257,8 @@ export class FakeTelegramService implements TelegramServiceApi {
       fileName: file.name,
       totalBytes: file.size,
       mimeType: file.mimeType,
-      mediaType: file.type
+      mediaType: file.type,
+      fileId: `${file.type === 'photo' ? 'photo' : 'document'}:fake-${file.seed}`
     }
   }
 

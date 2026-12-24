@@ -1,12 +1,7 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
+import { newTelegramMediaItems } from '@shared/telegramDedup'
 import { needsEnabledNetwork } from '@shared/proxy'
-import type {
-  DownloadState,
-  FinishedDownload,
-  TelegramAuthState,
-  TelegramMediaItem,
-  TelegramMediaType
-} from '@shared/types'
+import type { TelegramAuthState, TelegramMediaItem, TelegramMediaType } from '@shared/types'
 import { cn } from 'cn'
 import {
   Clapperboard,
@@ -427,34 +422,8 @@ const NEW_ITEMS_PER_LOAD = 50
  * downloaded batches; hitting it shows what was found; Refresh tries again. */
 const MAX_AUTO_PAGES = 100
 
-/** The items still needing a download: anything already downloading or finished (by message,
- * or by the same file name and size forwarded again) and repeat copies within the list are
- * hidden. Removing a finished download from history brings its item back. This one predicate
- * both renders the list and tells auto-paging when it has reached undownloaded media. */
-function newMediaItems(
-  items: TelegramMediaItem[],
-  entries: readonly (FinishedDownload | DownloadState)[]
-): TelegramMediaItem[] {
-  const takenUrls = new Set<string>()
-  const takenFiles = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind !== 'telegram') continue
-    takenUrls.add(entry.url)
-    if (entry.totalBytes > 0) takenFiles.add(`${entry.fileName}\0${entry.totalBytes}`)
-  }
-  const seenFiles = new Set<string>()
-  return items.filter((item) => {
-    if (takenUrls.has(`telegram://saved-messages/${item.messageId}`)) return false
-    if (item.totalBytes <= 0) return true
-    const key = `${item.fileName}\0${item.totalBytes}`
-    if (takenFiles.has(key) || seenFiles.has(key)) return false
-    seenFiles.add(key)
-    return true
-  })
-}
-
 /** Saved Messages' downloadable media, each row ticked to be downloaded. Starting them hands
- * each to the manager, queue and all. Only new media shows (see newMediaItems), and loading
+ * each to the manager, queue and all. Only new media shows (see newTelegramMediaItems), and loading
  * pages past the already-downloaded batches by itself until a full batch of new media is
  * showing — opening the dialog lands on the first undownloaded batch — there is no Load older
  * button to click through history with; download the batch, reopen, and the next
@@ -483,7 +452,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   }, [])
 
   const visibleItems = useMemo(
-    () => newMediaItems(items, [...history, ...Object.values(downloads)]),
+    () => newTelegramMediaItems(items, [...history, ...Object.values(downloads)]),
     [items, history, downloads]
   )
 
@@ -503,7 +472,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
         const page = await window.plexo.telegramListMedia(cursor)
         collected = [...collected, ...page.items]
         setItems(collected)
-        if (newMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
+        if (newTelegramMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
         const cursorStuck =
           page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
         if (page.exhausted || page.nextOffsetId === undefined || cursorStuck) break
@@ -551,6 +520,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
         .startDownload({
           kind: 'telegram',
           messageId: item.messageId,
+          fileId: item.fileId,
           mediaType: item.type,
           url: `telegram://saved-messages/${item.messageId}`,
           destinationDir,

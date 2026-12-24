@@ -23,10 +23,18 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   `com.plexo.babak`, executable `plexo-babak`, its own user-data folder,
   `plexo-babak://` protocol and browser-bridge ports 19388–19390, so it does
   not touch the original Plexo's settings or Telegram session.
-- **Only new Telegram media.** The Saved Messages list hides anything already
-  downloading or finished, and repeat copies of the same file, so it shows
-  just what still needs downloading. Removing a finished download from
-  history brings its item back. A **Select all** tick above the list
+- **Only new Telegram media, never a duplicate download.** The Saved Messages
+  list hides anything already downloading or finished, and repeat copies of
+  the same file, so it shows just what still needs downloading. A file is
+  recognised by Telegram's own file id (the same across forwards), by its
+  message, and by name and size. The download manager refuses a duplicate
+  again at start — against the running queue, history, an uncapped dedup
+  ledger (`telegram-downloaded.json`, which survives clearing the finished
+  list), and the destination folder itself — so a finished file that fell
+  out of the capped history, or was downloaded before the ledger existed,
+  is never queued again and saved as `name (1)`. Same name with a different
+  known size is a different file and still downloads; deleting the finished
+  file makes a deliberate re-download possible again. A **Select all** tick above the list
   selects every new item at once. Since babak.12 there is no _Load older_
   button: opening the dialog (or Refresh) pages past the downloaded batches
   by itself until the first 50 undownloaded items show, so the workflow is

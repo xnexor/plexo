@@ -4,7 +4,7 @@ import { describeError } from '../../shared/errors'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { app, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
 import { scheduleWindow } from '../../shared/downloadSchedule'
@@ -62,7 +62,15 @@ import { Limits } from '../network/limits'
 import { tMain } from '../i18n'
 import { defaultProxy, loadSettings } from '../settings'
 import type { TelegramServiceApi } from '../telegram/service'
-import { addToHistory, findInHistory, removeFromHistory } from './history'
+import {
+  addToHistory,
+  addToTelegramLedger,
+  findInHistory,
+  listHistory,
+  listTelegramLedger,
+  removeFromHistory
+} from './history'
+import { telegramIdentityKeys } from '../../shared/telegramDedup'
 import { testKnobs } from '../testKnobs'
 import { rewindBlocks } from './blockProgress'
 import { DownloadFile } from './downloadFile'
@@ -491,6 +499,10 @@ export class DownloadManager {
   private runtimes = new Map<string, DownloadRuntime>()
   /** Downloads whose new link is being checked: two at once could both pass and both resume. */
   private relinking = new Set<string>()
+  /** Telegram identities a start is in flight for: a batch hands every pick to start() at
+   * once, so without this claim two copies of one file could both pass the duplicate
+   * check before either became a runtime the check can see. */
+  private pendingTelegramStarts = new Set<string>()
   /** Downloads that were paused during this session (not restored as paused on startup). */
   private pausedInSession = new Set<string>()
   private readonly initialization: Promise<void>
@@ -1101,6 +1113,18 @@ export class DownloadManager {
           )
       }
     }
+    if (entry.kind === 'telegram') {
+      // The dedup ledger outlives the capped, clearable history (see history.ts).
+      await addToTelegramLedger({
+        url: entry.url,
+        fileId: entry.fileId,
+        fileName: entry.fileName,
+        totalBytes: entry.totalBytes,
+        bytesDownloaded: entry.bytesDownloaded,
+        destinationPath: entry.destinationPath,
+        completedAt: entry.completedAt ?? Date.now()
+      }).catch((error) => reportFailure('publish', error))
+    }
     try {
       await addToHistory(structuredClone(entry))
     } catch (error) {
@@ -1227,7 +1251,13 @@ export class DownloadManager {
       const old = persisted.state
       const blocks = restoreBlocks(old, saved)
       if (!blocks) return null
-      state = { ...old, readers: [], blocks, totalBlocks: blocks.length }
+      state = {
+        ...old,
+        fileId: old.fileId ?? requestPayload.fileId,
+        readers: [],
+        blocks,
+        totalBlocks: blocks.length
+      }
       runtime = this.newTelegramRuntime(
         state,
         requestPayload,
@@ -1349,7 +1379,122 @@ export class DownloadManager {
       })
   }
 
+  /** Claims a Telegram identity for a start in flight, or refuses a second copy of it.
+   * The claim is synchronous, before any await, because a batch starts every pick at
+   * once: two copies handed over together must not both pass. */
+  private claimTelegramStart(keys: readonly string[], claimed: string[]): void {
+    for (const key of keys) {
+      if (this.pendingTelegramStarts.has(key) && !claimed.includes(key)) {
+        throw new Error('Already downloading: this Telegram file is already in the queue.')
+      }
+    }
+    for (const key of keys) {
+      if (claimed.includes(key)) continue
+      this.pendingTelegramStarts.add(key)
+      claimed.push(key)
+    }
+  }
+
+  /** Refuses a Telegram download that is already here, however the dialog's list came to
+   * offer it: still downloading or paused, finished before (history, or the dedup ledger
+   * that outlives history's cap and clearing), or already sitting in the destination
+   * folder under its own name or a duplicate's ` (1)` name. The dialog's dedup is only
+   * a view over history; this is the guard that keeps a stale list, a cleared or capped
+   * history, a forward under a new message, or a file downloaded before the ledger
+   * existed from queueing a second copy and saving it as `name (1)`.
+   *
+   * Same name, different known size is a different file and is allowed (it saves as
+   * `name (1)`); same name and same size is treated as the same file and refused, even
+   * though two different files could in principle share both — refusing is the safe
+   * side, and the message says why. A photo's size is unknown ahead, so an existing
+   * file under its message-derived name refuses it whatever its size. */
+  private async assertTelegramNotDuplicate(
+    requestPayload: StartTelegramDownloadRequest,
+    info: { fileName: string; totalBytes: number; fileId: string },
+    claimed: string[]
+  ): Promise<void> {
+    const identity = {
+      url: requestPayload.url,
+      fileId: info.fileId,
+      fileName: info.fileName,
+      totalBytes: info.totalBytes
+    }
+    const keys = telegramIdentityKeys(identity)
+    // The file id is only certain now that Telegram answered; claim it too, so a
+    // forwarded copy in the same batch cannot slip past on a different message id.
+    this.claimTelegramStart(
+      keys.map((key) => `${requestPayload.destinationDir}\0${key}`),
+      claimed
+    )
+    const keySet = new Set(keys)
+    const already = (where: string): Error =>
+      new Error(`Already downloaded: ${info.fileName} ${where}; not downloading it again.`)
+
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.kind !== 'telegram') continue
+      if (telegramIdentityKeys(runtime.state).some((key) => keySet.has(key))) {
+        throw already('is already in the download list')
+      }
+    }
+
+    const [history, ledger] = await Promise.all([listHistory(), listTelegramLedger()])
+    for (const entry of [...history.filter((other) => other.kind === 'telegram'), ...ledger]) {
+      if (!telegramIdentityKeys(entry).some((key) => keySet.has(key))) continue
+      // Honoured only while its file is still there: a finished file the user deleted
+      // may deliberately be downloaded again.
+      const present = await stat(entry.destinationPath).catch(() => null)
+      if (present?.isFile() && present.size > 0) {
+        throw already(`is already finished at ${entry.destinationPath}`)
+      }
+    }
+
+    const names = new Set([info.fileName, requestPayload.suggestedFileName])
+    const present = await readdir(requestPayload.destinationDir).catch(() => [] as string[])
+    for (const name of names) {
+      const ext = extname(name)
+      const base = ext ? basename(name, ext) : name
+      const pattern = new RegExp(
+        `^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\(\\d+\\))?${ext.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
+      )
+      for (const candidate of present) {
+        if (candidate === `${name}.plexo`) {
+          throw already('already has an unfinished download in the destination folder')
+        }
+        if (!pattern.test(candidate)) continue
+        const existing = await stat(join(requestPayload.destinationDir, candidate)).catch(
+          () => null
+        )
+        if (!existing?.isFile() || existing.size === 0) continue
+        if (info.totalBytes > 0 && existing.size !== info.totalBytes) continue
+        throw already(`is already in the destination folder as ${candidate}`)
+      }
+    }
+  }
+
   async start(requestPayload: StartDownloadRequest): Promise<string> {
+    const claimed: string[] = []
+    try {
+      if (requestPayload.kind === 'telegram') {
+        this.claimTelegramStart(
+          telegramIdentityKeys({
+            url: requestPayload.url,
+            fileId: requestPayload.fileId,
+            fileName: requestPayload.suggestedFileName,
+            totalBytes: requestPayload.totalBytes
+          }).map((key) => `${requestPayload.destinationDir}\0${key}`),
+          claimed
+        )
+      }
+      return await this.startInner(requestPayload, claimed)
+    } finally {
+      for (const key of claimed) this.pendingTelegramStarts.delete(key)
+    }
+  }
+
+  private async startInner(
+    requestPayload: StartDownloadRequest,
+    claimedTelegramKeys: string[]
+  ): Promise<string> {
     await this.initialization
     if (requestPayload.kind === 'http' && requestPayload.requestedUrl !== undefined) {
       requestPayload = { ...requestPayload, requestedUrl: webLink(requestPayload.requestedUrl) }
@@ -1435,6 +1580,7 @@ export class DownloadManager {
       // The dialog's idea of the file was a hint; Telegram's answer is the truth (a photo's
       // size is 0: unknown until the download ends).
       const info = await this.telegram.mediaInfo(requestPayload.messageId)
+      await this.assertTelegramNotDuplicate(requestPayload, info, claimedTelegramKeys)
       const totalBytes = info.totalBytes
       const blockSizeBytes = 1024 * 1024
       const blocks = planBlocks(totalBytes, blockSizeBytes)
@@ -1447,6 +1593,7 @@ export class DownloadManager {
       const state: TelegramDownloadState = {
         id,
         kind: 'telegram',
+        fileId: info.fileId,
         url: requestPayload.url,
         fileName: basename(destinationPath),
         destinationPath,
