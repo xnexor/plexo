@@ -22,7 +22,7 @@ import {
 import { DEFAULT_TELEGRAM_READER_COUNT } from '../../shared/telegramReaders'
 import { DownloadManager } from '../download/downloadManager'
 import { getDefaultDownloadsDir, getHomeDir } from '../download/paths'
-import { listHistory } from '../download/history'
+import { listHistory, seedTelegramLedger } from '../download/history'
 import { probeUrl } from '../download/probe'
 import { FakeTelegramService } from '../telegram/fake'
 import { TelegramService, type TelegramServiceApi } from '../telegram/service'
@@ -415,6 +415,9 @@ export function registerIpcHandlers(
   })
   handle('telegramListMedia', async (_event, offsetId, limit) => {
     return telegram.listMediaPage(offsetId, limit)
+  })
+  handle('telegramDownloadedEntries', async (_event, destinationDir) => {
+    return seedTelegramLedger(destinationDir)
   })
 
   return manager

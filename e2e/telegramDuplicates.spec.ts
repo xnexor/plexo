@@ -132,6 +132,27 @@ test.describe('Telegram duplicate detection @smoke', () => {
     expect(newTelegramMediaItems([oldest], entries.slice(0, 500))).toEqual([oldest])
   })
 
+  test('an unfinished .plexo entry hides its name at any size', () => {
+    const staging = {
+      kind: 'telegram' as const,
+      url: 'telegram://destination/clip.mp4.plexo',
+      fileName: 'clip.mp4',
+      destinationPath: '/downloads/clip.mp4.plexo',
+      totalBytes: 100,
+      bytesDownloaded: 100,
+      completedAt: 1_700_000_100_000,
+      unfinished: true
+    }
+    const again = item({
+      messageId: 20004,
+      type: 'video',
+      fileName: 'clip.mp4',
+      mimeType: 'video/mp4',
+      totalBytes: 4096
+    })
+    expect(newTelegramMediaItems([again], [staging])).toEqual([])
+  })
+
   test('same name, different known size is a different file and stays', () => {
     const done = finished({
       url: 'telegram://saved-messages/9000',

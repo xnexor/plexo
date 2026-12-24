@@ -8,6 +8,7 @@ import type {
   StartDownloadRequest,
   TelegramAuthState,
   TelegramCredentials,
+  TelegramDownloadedEntry,
   TelegramMediaPage,
   TorrentFileEntry,
   TorrentTrackersResult,
@@ -103,6 +104,13 @@ export interface IpcContract {
   telegramLogout: { args: []; result: void }
   /** One page of Saved Messages media, `offsetId` messages back (unset: the newest). */
   telegramListMedia: { args: [offsetId?: number, limit?: number]; result: TelegramMediaPage }
+  /** Telegram files already on disk for the Saved list to hide: seeds the dedup ledger
+   * from history and `destinationDir` first, so downloads predating the ledger (or
+   * fallen out of capped history) are recognised, then returns the present entries. */
+  telegramDownloadedEntries: {
+    args: [destinationDir: string]
+    result: TelegramDownloadedEntry[]
+  }
   /** The news server NZB downloads come from; null until one is set up. */
   usenetServer: { args: []; result: UsenetServer | null }
   saveUsenetServer: { args: [server: UsenetServerInput]; result: UsenetServer }

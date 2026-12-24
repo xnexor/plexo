@@ -1,7 +1,8 @@
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { app } from 'electron'
-import type { FinishedDownload } from '../../shared/types'
+import { telegramIdentityKeys } from '../../shared/telegramDedup'
+import type { FinishedDownload, TelegramDownloadedEntry } from '../../shared/types'
 import { readJson, updateJson } from '../jsonFile'
 
 // Finished downloads, newest first: what the window lists under Finished. A download moves here
@@ -102,6 +103,12 @@ export interface TelegramLedgerEntry {
   bytesDownloaded: number
   destinationPath: string
   completedAt: number
+  /** A `.plexo` staging file seeded from the destination: taken at any size. */
+  unfinished?: boolean
+  /** Written by seeding (from history or the destination folder), not by a download
+   * finishing here: dropped again once its file is gone, so deleting the file makes
+   * the item new again and re-seeding a reconnected folder restores it. */
+  seeded?: boolean
 }
 
 function ledgerPath(): string {
@@ -117,7 +124,9 @@ function isLedgerEntry(value: unknown): value is TelegramLedgerEntry {
     typeof value.totalBytes === 'number' &&
     typeof value.bytesDownloaded === 'number' &&
     typeof value.destinationPath === 'string' &&
-    typeof value.completedAt === 'number'
+    typeof value.completedAt === 'number' &&
+    (value.unfinished === undefined || typeof value.unfinished === 'boolean') &&
+    (value.seeded === undefined || typeof value.seeded === 'boolean')
   )
 }
 
@@ -136,4 +145,120 @@ export function addToTelegramLedger(entry: TelegramLedgerEntry): Promise<void> {
     )
     return [entry, ...kept]
   })
+}
+
+/** Seeds the dedup ledger from what is already here — finished Telegram downloads in
+ * history whose file is still present, and every file sitting in the destination
+ * folder — then returns the ledger entries whose file is still present, for the Saved
+ * Messages list to hide. This is what recognises downloads from before the ledger
+ * existed (babak.20 only wrote it when a download finished, so an upgraded install
+ * with a full destination folder had no ledger at all and the list offered the old
+ * batches as new again, even though the manager refused them at start).
+ *
+ * Seeding only reads the user's files: nothing is moved or deleted, history and
+ * settings are untouched, and running it again merges into the same entries instead
+ * of duplicating them. A destination file is recognised by name and size (a photo by
+ * its message-derived name, a `.plexo` staging file by name at any size, a `name (1)`
+ * copy as the file it duplicates); same name with a different known size is a
+ * different file and stays downloadable. The ledger file is written even when there
+ * is nothing to seed, so opening Saved Messages always leaves it in userData. */
+export async function seedTelegramLedger(
+  destinationDir: string
+): Promise<TelegramDownloadedEntry[]> {
+  const [history, current] = await Promise.all([
+    listHistory().catch(() => [] as FinishedDownload[]),
+    listTelegramLedger()
+  ])
+
+  const candidates: TelegramLedgerEntry[] = []
+  for (const entry of history) {
+    if (entry.kind !== 'telegram' || entry.missing) continue
+    const present = await stat(entry.destinationPath).catch(() => null)
+    if (!present?.isFile() || present.size === 0) continue
+    candidates.push({
+      url: entry.url,
+      fileId: entry.fileId,
+      fileName: entry.fileName,
+      totalBytes: entry.totalBytes,
+      bytesDownloaded: entry.bytesDownloaded,
+      destinationPath: entry.destinationPath,
+      completedAt: entry.completedAt ?? present.mtimeMs,
+      seeded: true
+    })
+  }
+
+  const names = await readdir(destinationDir).catch(() => [] as string[])
+  const scanned = await Promise.all(
+    names.sort().map(async (name) => {
+      const destinationPath = join(destinationDir, name)
+      const present = await stat(destinationPath).catch(() => null)
+      if (!present?.isFile()) return undefined
+      const unfinished = name.toLowerCase().endsWith('.plexo')
+      if (!unfinished && present.size === 0) return undefined
+      return {
+        url: `telegram://destination/${encodeURIComponent(destinationPath)}`,
+        fileName: unfinished ? name.slice(0, -'.plexo'.length) : name,
+        totalBytes: present.size,
+        bytesDownloaded: present.size,
+        destinationPath,
+        completedAt: Math.round(present.mtimeMs),
+        ...(unfinished && { unfinished: true }),
+        seeded: true
+      } satisfies TelegramLedgerEntry
+    })
+  )
+  for (const entry of scanned) if (entry) candidates.push(entry)
+
+  // Seeded entries whose file has gone are forgotten (a deliberate re-download is
+  // possible again); one whose folder itself is unreachable is kept, and re-seeding
+  // when it reconnects restores anything pruned meanwhile.
+  const goneSeeded = new Set<string>()
+  await Promise.all(
+    current
+      .filter((entry) => entry.seeded)
+      .map(async (entry) => {
+        if (await stat(entry.destinationPath).catch(() => null)) return
+        const folder = await stat(dirname(entry.destinationPath)).catch(() => null)
+        if (folder?.isDirectory()) goneSeeded.add(entry.destinationPath)
+      })
+  )
+
+  let merged: TelegramLedgerEntry[] = []
+  await updateJson(ledgerPath(), (raw) => {
+    const kept = (Array.isArray(raw) ? raw.filter(isLedgerEntry) : []).filter(
+      (entry) => !(entry.seeded && goneSeeded.has(entry.destinationPath))
+    )
+    for (const candidate of candidates) {
+      const samePath = kept.findIndex(
+        (entry) => entry.destinationPath === candidate.destinationPath
+      )
+      if (samePath >= 0) {
+        // The same file seeded from the folder and known from history: keep the real
+        // Telegram identity over the folder's synthetic one.
+        const existing = kept[samePath]
+        if (
+          existing.url.startsWith('telegram://destination/') &&
+          candidate.url.startsWith('telegram://saved-messages/')
+        ) {
+          kept[samePath] = candidate
+        }
+        continue
+      }
+      const keys = new Set(telegramIdentityKeys(candidate))
+      const known = kept.some((entry) => telegramIdentityKeys(entry).some((key) => keys.has(key)))
+      if (!known) kept.push(candidate)
+    }
+    merged = kept
+    return kept
+  })
+
+  const present = await Promise.all(
+    merged.map(async (entry) => {
+      const file = await stat(entry.destinationPath).catch(() => null)
+      return file?.isFile() && (entry.unfinished || file.size > 0) ? entry : undefined
+    })
+  )
+  return present
+    .filter((entry): entry is TelegramLedgerEntry => entry !== undefined)
+    .map((entry) => ({ ...entry, kind: 'telegram' as const }))
 }

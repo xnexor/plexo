@@ -1,7 +1,12 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
 import { newTelegramMediaItems } from '@shared/telegramDedup'
 import { needsEnabledNetwork } from '@shared/proxy'
-import type { TelegramAuthState, TelegramMediaItem, TelegramMediaType } from '@shared/types'
+import type {
+  TelegramAuthState,
+  TelegramDownloadedEntry,
+  TelegramMediaItem,
+  TelegramMediaType
+} from '@shared/types'
 import { cn } from 'cn'
 import {
   Clapperboard,
@@ -439,6 +444,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const loadInterfaces = useAppStore((store) => store.loadInterfaces)
 
   const [items, setItems] = useState<TelegramMediaItem[]>([])
+  const [downloaded, setDownloaded] = useState<TelegramDownloadedEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -452,8 +458,8 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   }, [])
 
   const visibleItems = useMemo(
-    () => newTelegramMediaItems(items, [...history, ...Object.values(downloads)]),
-    [items, history, downloads]
+    () => newTelegramMediaItems(items, [...history, ...Object.values(downloads), ...downloaded]),
+    [items, history, downloads, downloaded]
   )
 
   /** Loads the first NEW_ITEMS_PER_LOAD new items, paging past already-downloaded batches
@@ -461,29 +467,43 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
    * undownloaded batch loads the same way). Stops at the end of Saved Messages, a cursor
    * that stops advancing, or MAX_AUTO_PAGES; pages already fetched stay listed if a later
    * one fails. */
-  const loadPage = useCallback(async (): Promise<void> => {
-    setLoading(true)
-    setError(null)
-    const entries = [...history, ...Object.values(downloads)]
-    let collected: TelegramMediaItem[] = []
-    let cursor: number | undefined
-    try {
-      for (let pages = 0; pages < MAX_AUTO_PAGES; pages++) {
-        const page = await window.plexo.telegramListMedia(cursor)
-        collected = [...collected, ...page.items]
-        setItems(collected)
-        if (newTelegramMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
-        const cursorStuck =
-          page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
-        if (page.exhausted || page.nextOffsetId === undefined || cursorStuck) break
-        cursor = page.nextOffsetId
+  const loadPage = useCallback(
+    async (destination: string = destinationDir): Promise<void> => {
+      setLoading(true)
+      setError(null)
+      // Seed the dedup ledger from history and the destination folder before listing,
+      // so files downloaded before the ledger existed — or fallen out of capped
+      // history — are hidden instead of offered as new again. A seeding failure only
+      // leaves the old view; the manager still refuses duplicates at start.
+      let seeded: TelegramDownloadedEntry[] = []
+      try {
+        seeded = await window.plexo.telegramDownloadedEntries(destination)
+        setDownloaded(seeded)
+      } catch (cause) {
+        setError(describeError(cause))
       }
-    } catch (cause) {
-      setError(describeError(cause))
-    } finally {
-      setLoading(false)
-    }
-  }, [history, downloads])
+      const entries = [...history, ...Object.values(downloads), ...seeded]
+      let collected: TelegramMediaItem[] = []
+      let cursor: number | undefined
+      try {
+        for (let pages = 0; pages < MAX_AUTO_PAGES; pages++) {
+          const page = await window.plexo.telegramListMedia(cursor)
+          collected = [...collected, ...page.items]
+          setItems(collected)
+          if (newTelegramMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
+          const cursorStuck =
+            page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
+          if (page.exhausted || page.nextOffsetId === undefined || cursorStuck) break
+          cursor = page.nextOffsetId
+        }
+      } catch (cause) {
+        setError(describeError(cause))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [history, downloads, destinationDir]
+  )
 
   useEffect(() => {
     if (startedRef.current) return
@@ -494,7 +514,11 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
 
   const chooseDestination = async (): Promise<void> => {
     const dir = await window.plexo.chooseDestinationFolder(destinationDir).catch(() => null)
-    if (dir) setDestinationDir(dir)
+    if (dir) {
+      setDestinationDir(dir)
+      // The new folder's files are already-downloaded too: re-seed and re-list.
+      void loadPage(dir)
+    }
   }
 
   const downloadSelected = (): void => {

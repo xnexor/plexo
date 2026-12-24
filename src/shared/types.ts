@@ -227,6 +227,22 @@ export interface TelegramMediaPage {
   exhausted: boolean
 }
 
+/** One Telegram file already on disk, as the Saved Messages list needs to recognise it:
+ * a finished download from the uncapped dedup ledger, seeded from history or from the
+ * destination folder itself when the download predates the ledger. `unfinished` marks a
+ * `.plexo` staging file: the name is taken whatever the item's size, as at start. */
+export interface TelegramDownloadedEntry {
+  kind: 'telegram'
+  url: string
+  fileId?: string
+  fileName: string
+  totalBytes: number
+  bytesDownloaded: number
+  destinationPath: string
+  completedAt: number
+  unfinished?: boolean
+}
+
 /** The user's own Telegram API credentials (my.telegram.org) and phone, as the login form
  * sends them. */
 export interface TelegramCredentials {

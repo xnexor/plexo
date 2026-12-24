@@ -92,6 +92,8 @@ const plexoApi = {
   telegramLogout: () => invoke('telegramLogout'),
   telegramListMedia: (offsetId?: number, limit?: number) =>
     invoke('telegramListMedia', offsetId, limit),
+  telegramDownloadedEntries: (destinationDir: string) =>
+    invoke('telegramDownloadedEntries', destinationDir),
 
   /** Where Telegram sign-in stands changed (see TelegramAuthState). */
   onTelegramAuth: (callback: (state: TelegramAuthState) => void): (() => void) => {
