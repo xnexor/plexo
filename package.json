@@ -1,6 +1,6 @@
 {
   "name": "plexo-babak",
-  "version": "1.0.0-babak.19",
+  "version": "1.0.0-babak.20",
   "description": "Plexo Babak — personal fork: one proxy route for Telegram and link downloads, many links at once, no crash reporting, no automatic updates",
   "main": "./out/main/index.js",
   "author": "Anmol Kapil",
