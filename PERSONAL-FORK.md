@@ -29,10 +29,14 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   recognised by Telegram's own file id (the same across forwards), by its
   message, and by name and size. The download manager refuses a duplicate
   again at start — against the running queue, history, an uncapped dedup
-  ledger (`telegram-downloaded.json`, which survives clearing the finished
-  list), and the destination folder itself — so a finished file that fell
-  out of the capped history, or was downloaded before the ledger existed,
-  is never queued again and saved as `name (1)`. Same name with a different
+  ledger (`telegram-downloaded.json` in the user-data folder, which survives
+  clearing the finished list), and the destination folder itself — so a
+  finished file that fell out of the capped history, or was downloaded before
+  the ledger existed, is never queued again and saved as `name (1)`. Opening
+  Saved Messages (or Refresh) first seeds that ledger from history and the
+  destination folder and hides what it finds, so an upgraded install whose
+  folder is already full does not offer the old batches as new either; a
+  `.plexo` staging file hides its name at any size. Same name with a different
   known size is a different file and still downloads; deleting the finished
   file makes a deliberate re-download possible again. A **Select all** tick above the list
   selects every new item at once. Since babak.12 there is no _Load older_

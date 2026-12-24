@@ -1,4 +1,9 @@
-import type { DownloadState, FinishedDownload, TelegramMediaItem } from './types'
+import type {
+  DownloadState,
+  FinishedDownload,
+  TelegramDownloadedEntry,
+  TelegramMediaItem
+} from './types'
 
 /** The identities one Telegram file can be recognised by, strongest first: Telegram's own
  * file id (the same across forwards of the same media), the Saved Messages message it was
@@ -13,6 +18,8 @@ export interface TelegramIdentity {
   fileName: string
   totalBytes: number
   bytesDownloaded?: number
+  /** A `.plexo` staging file in the destination: its name is taken at any size. */
+  unfinished?: boolean
 }
 
 /** `name (1).mp4` is what a duplicate download was saved as; the file it duplicates is
@@ -49,18 +56,26 @@ function itemIdentity(item: TelegramMediaItem): TelegramIdentity {
  * within the list itself are hidden. This one predicate both renders the list and tells
  * auto-paging when it has reached undownloaded media. It is only the dialog's view: the
  * download manager refuses duplicates again at start, against history, its dedup ledger
- * and the destination folder, so a stale list can never queue a second copy. */
+ * and the destination folder, so a stale list can never queue a second copy. The list is
+ * fed the ledger too — seeded from history and the destination folder before it loads —
+ * so a file downloaded before the ledger existed, or fallen out of the capped history,
+ * is not offered as new in the first place. */
 export function newTelegramMediaItems(
   items: TelegramMediaItem[],
-  entries: readonly (FinishedDownload | DownloadState)[]
+  entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
 ): TelegramMediaItem[] {
   const taken = new Set<string>()
+  const unfinishedNames = new Set<string>()
   for (const entry of entries) {
     if (entry.kind !== 'telegram') continue
     for (const key of telegramIdentityKeys(entry)) taken.add(key)
+    if ('unfinished' in entry && entry.unfinished) {
+      unfinishedNames.add(canonicalName(entry.fileName))
+    }
   }
   const seen = new Set<string>()
   return items.filter((item) => {
+    if (unfinishedNames.has(canonicalName(item.fileName))) return false
     const keys = telegramIdentityKeys(itemIdentity(item))
     if (keys.some((key) => taken.has(key) || seen.has(key))) return false
     for (const key of keys) seen.add(key)
