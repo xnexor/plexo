@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/e57728f4-fb63-441f-839c-174eef954b17
 - Pause and resume supported downloads across restarts
 - Automatically reconnect downloads after sleep
 - Replace expired links without losing progress
-- Queue downloads and configure concurrent downloads
+- Queue downloads, one at a time, each next starting automatically
 - Pause, resume, retry or remove downloads in bulk
 
 ### Bandwidth controls

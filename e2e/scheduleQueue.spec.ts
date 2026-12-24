@@ -200,7 +200,9 @@ test('the order Move down gives a scheduled queue survives a crash and restart',
 
 async function openSchedule(plexo: PlexoApp): Promise<void> {
   await plexo.page.getByRole('button', { name: /^\d+ networks?/ }).click()
-  await plexo.page.getByRole('button', { name: 'Speed & data limits', exact: true }).click()
+  await plexo.page
+    .getByRole('button', { name: 'Settings — networks & limits', exact: true })
+    .click()
   await plexo.page.getByRole('region', { name: 'Download schedule' }).scrollIntoViewIfNeeded()
 }
 

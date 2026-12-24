@@ -316,7 +316,7 @@ test.describe('edge cases', () => {
     expect(fetched).toBeLessThanOrEqual(16 * BLOCK - kept + 4 * BLOCK)
   })
 
-  test('past two at once, downloads wait in the queue and start as room frees @smoke', async ({
+  test('one at a time: downloads wait in the queue and start as room frees @smoke', async ({
     plexo,
     serve
   }) => {
@@ -324,26 +324,36 @@ test.describe('edge cases', () => {
     const held = origins.map((origin) => origin.hold(BLOCK))
     const ids: string[] = []
     for (const origin of origins) ids.push(await plexo.start(origin.url(), origin.sha256))
-    await Promise.all(held.slice(0, 2))
+    await held[0]
     const status = async (index: number): Promise<string | undefined> =>
       (await plexo.byId(ids[index]))?.status
+    expect(await status(0)).toBe('downloading')
+    expect(await status(1)).toBe('queued')
     expect(await status(2)).toBe('queued')
 
-    // A pause makes room: the queued one starts.
+    // A pause makes room and keeps its progress: the next queued one starts.
     await plexo.api.pauseDownload(ids[0])
-    await held[2]
-    expect(await status(2)).toBe('downloading')
-    // Resumed while two run, it waits, first in line, for the next to finish.
+    const paused = await plexo.byId(ids[0])
+    expect(paused?.status).toBe('paused')
+    expect(paused?.bytesDownloaded).toBeGreaterThan(0)
+    await held[1]
+    expect(await status(1)).toBe('downloading')
+    expect(await status(2)).toBe('queued')
+    // Resumed while one runs, it waits, first in line, for that one to finish.
     await plexo.api.resumeDownload(ids[0])
     await expect.poll(() => status(0)).toBe('queued')
     origins[1].release()
     await expect.poll(() => status(1)).toBe('completed')
-    await expect.poll(() => status(0)).not.toBe('queued')
+    await expect.poll(() => status(0)).toBe('downloading')
+    expect(await status(2)).toBe('queued')
 
-    for (const origin of origins) origin.release()
-    for (let index = 0; index < 3; index++) {
-      await expect.poll(() => status(index), { timeout: 20_000 }).toBe('completed')
-    }
+    // Finishing frees the place for the last one, automatically.
+    origins[0].release()
+    await expect.poll(() => status(0)).toBe('completed')
+    await held[2]
+    expect(await status(2)).toBe('downloading')
+    origins[2].release()
+    await expect.poll(() => status(2), { timeout: 20_000 }).toBe('completed')
   })
 
   test('forced link refresh resumes from a new link after status 400 and rewinds boundary chunks', async ({

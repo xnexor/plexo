@@ -96,11 +96,17 @@ test.describe('startup and minimized settings @smoke', () => {
       reopened.getByRole('switch', { name: 'Start minimized', exact: true })
     ).toBeChecked()
 
+    // One download at a time in this fork: the count is pinned at 1, both steppers disabled.
+    await expect(reopened.getByLabel('Downloads at once')).toHaveText('1')
+    await expect(
+      reopened.getByRole('button', { name: 'Decrease simultaneous downloads', exact: true })
+    ).toBeDisabled()
+    await expect(
+      reopened.getByRole('button', { name: 'Increase simultaneous downloads', exact: true })
+    ).toBeDisabled()
+
     // Change a download setting so "Reset to defaults" is enabled, then verify startup toggles stay on.
-    await reopened
-      .getByRole('button', { name: 'Increase simultaneous downloads', exact: true })
-      .click()
-    await expect(reopened.getByLabel('Downloads at once')).toHaveText('3')
+    await reopened.getByRole('switch', { name: 'Download notifications', exact: true }).check()
 
     await reopened.getByRole('button', { name: 'Reset to defaults', exact: true }).click()
     const confirmDialog = plexo.page.getByRole('alertdialog', {
@@ -108,7 +114,10 @@ test.describe('startup and minimized settings @smoke', () => {
     })
     await confirmDialog.getByRole('button', { name: 'Reset to defaults', exact: true }).click()
 
-    await expect(reopened.getByLabel('Downloads at once')).toHaveText('2')
+    await expect(reopened.getByLabel('Downloads at once')).toHaveText('1')
+    await expect(
+      reopened.getByRole('switch', { name: 'Download notifications', exact: true })
+    ).not.toBeChecked()
     await expect(
       reopened.getByRole('switch', { name: 'Launch on startup', exact: true })
     ).toBeChecked()
@@ -127,6 +136,35 @@ test.describe('startup and minimized settings @smoke', () => {
     const resetSaved = JSON.parse(await readFile(settingsFile, 'utf8'))
     expect(resetSaved.openAtLogin).toBe(false)
     expect(resetSaved.startMinimized).toBe(false)
+  })
+
+  test('one download at a time: a higher saved count never takes effect again', async ({
+    plexo,
+    dirs
+  }) => {
+    // A fresh profile already defaults to one.
+    const fresh = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(fresh.downloadsAtOnce).toBe(1)
+
+    // A count saved by an older version loads as 1, not as what is in the file.
+    const settingsFile = join(dirs.userData, 'app-settings.json')
+    await plexo.quit()
+    await writeFile(
+      settingsFile,
+      JSON.stringify({ downloadsAtOnce: 4, v1ErrorReporting: false }),
+      'utf8'
+    )
+    await plexo.launch()
+    const clamped = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(clamped.downloadsAtOnce).toBe(1)
+
+    // Asking for more over the API is clamped before it reaches the file, so a relaunch
+    // cannot bring concurrency back either.
+    await plexo.api.updateSettings({ downloadsAtOnce: 4 })
+    expect(JSON.parse(await readFile(settingsFile, 'utf8')).downloadsAtOnce).toBe(1)
+    await plexo.relaunch()
+    const relaunched = await plexo.page.evaluate(() => window.plexo.initialState)
+    expect(relaunched.downloadsAtOnce).toBe(1)
   })
 
   test('download notifications default off, toggle in settings UI, and persist across relaunches', async ({
@@ -261,9 +299,7 @@ test.describe('startup and minimized settings @smoke', () => {
     await writeFile(join(dirs.userData, 'autostart'), 'not a directory')
     const dialog = await openSettingsDialog(plexo)
     await dialog.getByRole('switch', { name: 'Launch on startup', exact: true }).check()
-    await dialog
-      .getByRole('button', { name: 'Increase simultaneous downloads', exact: true })
-      .click()
+    await dialog.getByRole('switch', { name: 'Download notifications', exact: true }).check()
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog.getByRole('alert')).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
@@ -278,7 +314,8 @@ test.describe('startup and minimized settings @smoke', () => {
     await plexo.relaunch()
     const initial = await plexo.page.evaluate(() => window.plexo.initialState)
     expect(initial.openAtLogin).toBe(false)
-    expect(initial.downloadsAtOnce).toBe(2)
+    expect(initial.downloadsAtOnce).toBe(1)
+    expect(initial.downloadNotifications).toBe(false)
     expect(initial.speedUnit).toBe('bits')
     expect(initial.downloadsDir).not.toBe('')
     await rm(join(dirs.userData, 'autostart'))

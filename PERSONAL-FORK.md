@@ -112,6 +112,10 @@ commit `f2101a7490777abc9eb7f7818ff1c44656e3748e`, kept in
   so instead of the click doing nothing.
 - **Pause all / Resume all.** One click in the downloads header pauses the
   whole queue (progress kept) or resumes everything paused.
+- **One download at a time.** Downloads-at-once is pinned to 1 (default and
+  maximum), so a count saved by an older version loads as 1 and Resume all
+  queues the rest instead of starting everything at once; each next download
+  starts automatically when the running one finishes or is paused.
 - **Networks in Settings.** _Settings → All downloads → Networks_ lists every
   network with an on/off switch (each network's own page has the same switch),
   sharing the one saved selection with _New download_ and applying to Telegram
