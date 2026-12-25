@@ -1,5 +1,5 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
-import { newTelegramMediaItems } from '@shared/telegramDedup'
+import { downloadedTelegramMediaItems, newTelegramMediaItems } from '@shared/telegramDedup'
 import { needsEnabledNetwork } from '@shared/proxy'
 import type {
   TelegramAuthState,
@@ -432,7 +432,10 @@ const MAX_AUTO_PAGES = 100
  * pages past the already-downloaded batches by itself until a full batch of new media is
  * showing — opening the dialog lands on the first undownloaded batch — there is no Load older
  * button to click through history with; download the batch, reopen, and the next
- * undownloaded batch is there. */
+ * undownloaded batch is there. Downloaded media stays hidden even after its file or
+ * folder is deleted or moved — the permanent ledger remembers it — and comes back
+ * only under the explicit "Show downloaded" choice, where ticking a row is the
+ * user's deliberate re-download. */
 function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Element {
   const history = useAppStore((store) => store.history)
   const downloads = useAppStore((store) => store.downloads)
@@ -448,6 +451,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [showDownloaded, setShowDownloaded] = useState(false)
   const [starting, setStarting] = useState(false)
   const startedRef = useRef(false)
   // Read on a clock, not in render (impure), like the downloads list's "when"s.
@@ -457,9 +461,20 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     return () => clearInterval(interval)
   }, [])
 
+  const entries = useMemo(
+    () => [...history, ...Object.values(downloads), ...downloaded],
+    [history, downloads, downloaded]
+  )
+  const newItems = useMemo(() => newTelegramMediaItems(items, entries), [items, entries])
+  const downloadedIds = useMemo(
+    () => new Set(downloadedTelegramMediaItems(items, entries).map((item) => item.messageId)),
+    [items, entries]
+  )
+  // Shown downloaded rows are still de-duplicated within the list itself; only the
+  // already-downloaded ones come back, marked, for an explicit re-download.
   const visibleItems = useMemo(
-    () => newTelegramMediaItems(items, [...history, ...Object.values(downloads), ...downloaded]),
-    [items, history, downloads, downloaded]
+    () => (showDownloaded ? newTelegramMediaItems(items, []) : newItems),
+    [showDownloaded, items, newItems]
   )
 
   /** Loads the first NEW_ITEMS_PER_LOAD new items, paging past already-downloaded batches
@@ -471,10 +486,11 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     async (destination: string = destinationDir): Promise<void> => {
       setLoading(true)
       setError(null)
-      // Seed the dedup ledger from history and the destination folder before listing,
-      // so files downloaded before the ledger existed — or fallen out of capped
-      // history — are hidden instead of offered as new again. A seeding failure only
-      // leaves the old view; the manager still refuses duplicates at start.
+      // Seed the permanent ledger from history and the destination folder before
+      // listing, so files downloaded before the ledger existed, fallen out of capped
+      // history, or deleted/moved since are hidden instead of offered as new again.
+      // Seeding only adds records. A seeding failure only leaves the old view; the
+      // manager still refuses duplicates at start.
       let seeded: TelegramDownloadedEntry[] = []
       try {
         seeded = await window.plexo.telegramDownloadedEntries(destination)
@@ -553,7 +569,10 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           supportsRanges: true,
           interfaceIds,
           etag: null,
-          lastModified: null
+          lastModified: null,
+          // Ticking a row shown under "Show downloaded" is the explicit choice to
+          // download it again; new rows never carry this.
+          ...(downloadedIds.has(item.messageId) && { allowRedownload: true })
         })
         .catch((cause) => setError(describeError(cause)))
     }
@@ -577,11 +596,14 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
       networkPreferences,
       interfaces.map((iface) => iface.id)
     ).length === 0
-  const allSelected = visibleItems.length > 0 && picked.length === visibleItems.length
+  const pickedNew = picked.filter((item) => !downloadedIds.has(item.messageId))
+  const allSelected = newItems.length > 0 && pickedNew.length === newItems.length
   const toggleAll = (on: boolean): void =>
     setSelected((previous) => {
       const next = new Set(previous)
-      for (const item of visibleItems) {
+      // Select all means every new item; an already-downloaded row is ticked only
+      // one by one, deliberately.
+      for (const item of newItems) {
         if (on) next.add(item.messageId)
         else next.delete(item.messageId)
       }
@@ -595,20 +617,27 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           that are still there. */}
       <div className="flex items-center justify-between px-5 pt-2">
         <span className="flex items-center gap-3">
-          {visibleItems.length > 0 && (
+          {newItems.length > 0 && (
             <label className="flex items-center gap-2 text-[12px] font-medium">
               <Checkbox
                 checked={allSelected}
-                indeterminate={picked.length > 0 && !allSelected}
+                indeterminate={pickedNew.length > 0 && !allSelected}
                 onCheckedChange={(checked) => toggleAll(checked)}
               />
               Select all
             </label>
           )}
           <span className="font-mono text-[11px] leading-none text-muted-foreground">
-            {visibleItems.length > 0 &&
-              `${visibleItems.length} new ${visibleItems.length === 1 ? 'item' : 'items'}`}
+            {newItems.length > 0 &&
+              `${newItems.length} new ${newItems.length === 1 ? 'item' : 'items'}`}
           </span>
+          <label className="flex items-center gap-2 text-[12px] font-medium">
+            <Checkbox
+              checked={showDownloaded}
+              onCheckedChange={(checked) => setShowDownloaded(checked)}
+            />
+            Show downloaded
+          </label>
         </span>
         <Tooltip>
           <TooltipTrigger
@@ -659,6 +688,8 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
                   <span className="block truncate text-[12.5px] font-medium">{item.fileName}</span>
                   <span className="block font-mono text-[11px] text-[var(--text-secondary)]">
                     {item.type} · {itemSize(item)} · {formatWhen(item.date * 1000, now)}
+                    {downloadedIds.has(item.messageId) &&
+                      ' · already downloaded — tick to download again'}
                   </span>
                 </span>
               </label>

@@ -759,6 +759,11 @@ export interface StartTelegramDownloadRequest extends StartDownloadRequestBase {
   mediaType: TelegramMediaType
   /** Telegram's own id for the media file, when the listing knew it. */
   fileId?: string
+  /** The user explicitly chose to download this file again (Saved Messages'
+   * "Show downloaded", ticking an already-downloaded row). Without it, the
+   * permanent download ledger refuses a second copy even when the downloaded
+   * file itself was deleted or its folder moved away. */
+  allowRedownload?: boolean
 }
 
 export interface StartNzbDownloadRequest extends StartDownloadRequestBase {
