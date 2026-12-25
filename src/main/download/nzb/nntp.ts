@@ -318,7 +318,7 @@ export async function testUsenetServer(
   const candidates = available.filter((iface) => isNetworkEnabled(preferences, iface.id))
   const proxied = proxy?.enabled === true
   if (available.length === 0) throw new Error('No network is connected.')
-  // With the proxy route on, no network needs to be on (babak.11): any present
+  // With the proxy route on, no network needs to be on (an earlier build): any present
   // network is only attribution. Direct, all off still stops the test.
   if (candidates.length === 0 && !proxied) {
     throw new Error('All networks are off — turn one on in Settings.')

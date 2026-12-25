@@ -1,61 +1,62 @@
 #!/usr/bin/env node
-// Builds a GitHub Release from the files in dist/, so the Releases page describes each file the
-// same way the download page does (both use docs/downloads.js).
+// Builds a GitHub Release body and upload list from CHANGELOG.md and dist/.
 //
-//   node scripts/release-notes.mjs v1.0.0-rc.8              the release body: the version's
-//                                                          docs/changelog.js entry, then the
-//                                                          downloads table
-//   node scripts/release-notes.mjs v1.0.0-rc.8 --files      the files to upload, one per line
-//   node scripts/release-notes.mjs v1.0.0-rc.8 --changelog  just the changelog entry; fails when
-//                                                          there isn't one
+//   node scripts/release-notes.mjs v1.0.0              release body: the v1.0.0
+//                                                     CHANGELOG.md section, then
+//                                                     a downloads table
+//   node scripts/release-notes.mjs v1.0.0 --files      files to upload, one per line
+//   node scripts/release-notes.mjs v1.0.0 --changelog  just the changelog section;
+//                                                     fails when there isn't one
 //
-// The notes describe only files the download page knows how to describe; the upload list adds
-// what the app's updater reads, and nothing else electron-builder leaves in dist/.
+// FinchFetch has no automatic updater, so there are no latest*.yml channel
+// files to publish. Only artifacts electron-builder names for this exact
+// version are listed; anything else left in dist/ is ignored.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const require = createRequire(import.meta.url)
-const { PlexoDownloads: downloads } = require('../docs/downloads.js')
-const { PlexoChangelog: changelog } = require('../docs/changelog.js')
-
-const REPO = 'anmolkapil/plexo'
-const SITE = 'https://getplexo.app/'
-
 const [tag, arg] = process.argv.slice(2)
 if (!tag || !/^v\d/.test(tag)) {
-  console.error('usage: release-notes.mjs <tag, e.g. v1.0.0-rc.8> [--files | --changelog]')
+  console.error('usage: release-notes.mjs <tag, e.g. v1.0.0> [--files | --changelog]')
   process.exit(2)
 }
 
-const KIND = { new: 'New', faster: 'Faster', improved: 'Improved', fixed: 'Fixed' }
-const entry = changelog.find((candidate) => candidate.version === tag)
-if (!entry) {
-  console.error(`No ${tag} entry in docs/changelog.js — add one, then tag again.`)
+const root = fileURLToPath(new URL('../', import.meta.url))
+const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf-8')
+const heading = new RegExp(`^## ${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm')
+const start = changelog.search(heading)
+if (start === -1) {
+  console.error(`No ${tag} section in CHANGELOG.md — add one, then tag again.`)
   process.exit(1)
 }
-const whatsNew =
-  "## What's new\n\n" +
-  entry.items.map((item) => `- **${KIND[item.kind]}: ${item.title}.** ${item.text}`).join('\n')
+const rest = changelog.slice(start)
+const next = rest.slice(3).search(/^## /m)
+const section = (next === -1 ? rest : rest.slice(0, next + 3)).trim()
+const whatsNew = section.replace(/^## [^\n]*\n?/, "## What's new\n")
 if (arg === '--changelog') {
   console.log(whatsNew)
   process.exit(0)
 }
 
 const version = tag.slice(1)
-// RPM names use a dot before the architecture; other builds use a hyphen or underscore.
-const artifactName =
-  /^plexo[-_](.+)(?:[-_](?:setup|x64|x86_64|amd64|arm64)\.(?:tar\.gz|[^.]+)|\.(?:x86_64|aarch64)\.rpm)$/
-const dist = fileURLToPath(new URL('../dist/', import.meta.url))
-const files = readdirSync(dist)
-  .filter((name) => name.match(artifactName)?.[1] === version && downloads.describe(name))
-  .map((name) => ({
-    name,
-    path: join(dist, name),
-    size: statSync(join(dist, name)).size,
-    url: `https://github.com/${REPO}/releases/download/${tag}/${name}`
-  }))
+const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// electron-builder names (see electron-builder.yml): finchfetch-<version>-setup.exe,
+// finchfetch-<version>-<arch>.(dmg|AppImage|tar.gz), finchfetch-<version>-<arch>-mac.zip,
+// finchfetch_<version>_<arch>.deb, finchfetch-<version>.<arch>.rpm, plus .blockmap files.
+const artifactName = new RegExp(
+  `^finchfetch[-_]${escaped}(?:[-_](?:setup|x64|x86_64|amd64|arm64)(?:-mac)?\\.(?:tar\\.gz|exe|dmg|zip|AppImage|deb)|\\.(?:x86_64|aarch64)\\.rpm)(?:\\.blockmap)?$`
+)
+const dist = join(root, 'dist')
+let names = []
+try {
+  names = readdirSync(dist)
+} catch {
+  names = []
+}
+const files = names
+  .filter((name) => artifactName.test(name))
+  .sort()
+  .map((name) => ({ name, path: join(dist, name), size: statSync(join(dist, name)).size }))
 
 if (files.length === 0) {
   console.error(
@@ -65,36 +66,21 @@ if (files.length === 0) {
 }
 
 if (arg === '--files') {
-  // What the app's updater reads (src/main/updater.ts): each OS's latest*.yml (a GitHub-published
-  // build never writes an rc*.yml), the zips macOS installs from, and blockmaps, which let an
-  // update download only what changed.
-  // Named after the build they belong to, so read its version the same way (1.0.0 must not take
-  // 1.0.0-rc.15's).
-  const buildOf = (name) => name.replace(/\.blockmap$/, '').replace(/-mac\.zip$/, '.zip')
-  const updateFiles = readdirSync(dist).filter(
-    (name) =>
-      /^latest(-[a-z0-9-]+)?\.yml$/.test(name) ||
-      ((name.endsWith('-mac.zip') || name.endsWith('.blockmap')) &&
-        buildOf(name).match(artifactName)?.[1] === version)
-  )
-  // Without them the release is invisible to every installed app.
-  const channelFiles = updateFiles.filter((name) => name.endsWith('.yml'))
-  if (channelFiles.length === 0) {
-    console.error('No latest*.yml in dist/ — the app could never update to this release.')
-    process.exit(1)
-  }
-  // Channel files carry no version in their name, so one left over from an older build would
-  // point every app at that build.
-  for (const name of channelFiles) {
-    if (!readFileSync(join(dist, name), 'utf-8').includes(`version: ${version}\n`)) {
-      console.error(`dist/${name} isn't for ${version} — rebuild that platform.`)
-      process.exit(1)
-    }
-  }
-  console.log(
-    [...files.map((file) => file.path), ...updateFiles.map((name) => join(dist, name))].join('\n')
-  )
+  console.log(files.map((file) => file.path).join('\n'))
 } else {
-  console.log(whatsNew + '\n\n' + downloads.markdown(files, SITE))
+  const formatSize = (bytes) =>
+    bytes >= 1024 * 1024
+      ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  const table = [
+    '## Downloads',
+    '',
+    '| File | Size |',
+    '| --- | ---: |',
+    ...files.map((file) => `| \`${file.name}\` | ${formatSize(file.size)} |`),
+    '',
+    'FinchFetch does not update itself; install a newer release over the old one to upgrade.'
+  ].join('\n')
+  console.log(`${whatsNew}\n\n${table}`)
   console.error(`${files.length} files: ${files.map((file) => file.name).join(', ')}`)
 }

@@ -75,7 +75,7 @@ async function openNetworkSettings(): Promise<void> {
 }
 
 /** Typed wrapper around ipcMain.handle — the channel name picks its args/result shape out of
- * IpcContract, so a handler here that doesn't match what plexoApi (preload) actually calls is a
+ * IpcContract, so a handler here that doesn't match what finchFetchApi (preload) actually calls is a
  * compile error instead of a silent runtime mismatch. */
 function handle<K extends keyof IpcContract>(
   channel: K,
@@ -116,7 +116,7 @@ export function registerIpcHandlers(
       if (await carryOverNetworkPreferences(list)) await manager.applySettings(await loadSettings())
     } catch (error) {
       reportFailure('preferences', error)
-      console.error('[plexo] carrying network settings over failed', error)
+      console.error('[finchfetch] carrying network settings over failed', error)
     }
     manager.networksChanged()
     const window = getWindow()
@@ -139,7 +139,7 @@ export function registerIpcHandlers(
     .then(() => telegram.restore())
     .catch((error) => {
       reportFailure('telegram', error)
-      console.error('[plexo] telegram restore', error)
+      console.error('[finchfetch] telegram restore', error)
     })
   const manager = new DownloadManager(getWindow, networks, telegram)
   // Waking from sleep, the networks may have changed without a poll in between to see it.
@@ -232,7 +232,7 @@ export function registerIpcHandlers(
         ...autostart.state(settings)
       } satisfies InitialState
     } catch (error) {
-      console.error('[plexo] failed to read initial state', error)
+      console.error('[finchfetch] failed to read initial state', error)
       // No getPath() here — it may be what threw. An empty destination just keeps Start disabled.
       event.returnValue = {
         reportingAvailability: 'unconfigured',

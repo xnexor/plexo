@@ -47,7 +47,9 @@ export function safeTorrentPaths(
     const relative = path.relative(base, target)
     const climbsOut = relative === '..' || relative.startsWith(`..${path.sep}`)
     if (!relative || climbsOut || path.isAbsolute(relative)) {
-      throw new UnsafeTorrentError(`This torrent has a file Plexo can't save safely: ${file.path}`)
+      throw new UnsafeTorrentError(
+        `This torrent has a file FinchFetch can't save safely: ${file.path}`
+      )
     }
     return { path: relative, length: file.length }
   })

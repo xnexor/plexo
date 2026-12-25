@@ -242,7 +242,7 @@ async function connectThroughProxy(
     if (abortController.signal.aborted && !signal.aborted) {
       throw asConnectionError(
         new Error(
-          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (timed out)`
+          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is the proxy running? (timed out)`
         )
       )
     }
@@ -253,7 +253,7 @@ async function connectThroughProxy(
     ) {
       throw asConnectionError(
         new Error(
-          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (${error.message})`,
+          `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is the proxy running? (${error.message})`,
           { cause: error }
         )
       )

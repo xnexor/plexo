@@ -2,7 +2,7 @@
 # (issues/new?template=bug.yml&version=...), so keep them stable.
 # The labels on the field headings are read by .github/workflows/issue-labels.yml.
 name: Bug report
-description: Something in Plexo doesn't work as it should.
+description: Something in FinchFetch doesn't work as it should.
 labels: [bug, needs-triage]
 body:
   - type: markdown
@@ -10,17 +10,18 @@ body:
       value: |
         Thanks for taking the time to report this. Simple English is fine, and short answers are fine.
 
-        Please [search the existing issues](https://github.com/anmolkapil/plexo/issues?q=is%3Aissue) first: your problem may already have an answer.
-        If Plexo finds your second network on **Windows** but sends nothing through it, see [#65](https://github.com/anmolkapil/plexo/issues/65).
+        Please search the existing issues in this repository first: your problem may already have an answer.
+
+        Never post credentials here: no Telegram `api_hash`, session data, proxy or Usenet passwords, or private links. Security problems belong in a private report (see SECURITY.md), not a public issue.
 
   - type: input
     id: version
     attributes:
-      label: Plexo version
+      label: FinchFetch version
       description: |
-        macOS: Plexo menu › About Plexo.
-        Windows and Linux: the name of the file you installed (for example `plexo-1.0.0-rc.15-setup.exe`), or the update button in the bottom bar › Check for Updates…
-      placeholder: 1.0.0-rc.15
+        macOS: FinchFetch menu › About FinchFetch.
+        Windows and Linux: the name of the file you installed (for example `finchfetch-1.0.0-setup.exe`).
+      placeholder: 1.0.0
     validations:
       required: true
 
@@ -39,7 +40,7 @@ body:
     id: os-version
     attributes:
       label: OS version
-      description: Plexo needs macOS 13 or newer.
+      description: FinchFetch needs macOS 13 or newer.
       placeholder: Windows 11 24H2, macOS 15.5, Ubuntu 24.04…
     validations:
       required: true
@@ -51,12 +52,13 @@ body:
       description: |
         List each network you're combining: Wi-Fi, Ethernet, phone over USB, phone hotspot…
         For each one, say if it has **its own internet provider** (for example home fibre + mobile data), or if they all go through the same router.
-        Also write what Plexo shows next to each one (speed, ping, "Retrying", "Failed").
+        Also write what FinchFetch shows next to each one (speed, ping, "Retrying", "Failed").
+        If your problem is not about networks, just say so.
       placeholder: |
-        1. Wi-Fi: home fibre. Plexo shows 4 MB/s, ping 20 ms
-        2. Phone over USB: mobile data, a different provider. Plexo shows "Retrying"
+        1. Wi-Fi: home fibre. FinchFetch shows 4 MB/s, ping 20 ms
+        2. Phone over USB: mobile data, a different provider. FinchFetch shows "Retrying"
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: download-type
@@ -67,6 +69,7 @@ body:
         - Torrent / magnet
         - Captured by the browser extension
         - NZB / Usenet
+        - Telegram Saved Messages
         - Not download-related
     validations:
       required: true
@@ -75,7 +78,7 @@ body:
     id: what-happened
     attributes:
       label: What happened?
-      description: What did you expect, and what happened instead? Copy any error message exactly as Plexo shows it.
+      description: What did you expect, and what happened instead? Copy any error message exactly as FinchFetch shows it.
     validations:
       required: true
 
@@ -84,7 +87,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Plexo with Wi-Fi and phone USB connected
+        1. Open FinchFetch with Wi-Fi and phone USB connected
         2. Paste a link from …
         3. …
     validations:
@@ -108,5 +111,5 @@ body:
       label: Logs
       description: |
         Logs, if available. Remove anything private before pasting.
-        If you can, start Plexo from a terminal with `PLEXO_DEBUG=1` set and paste what it prints.
+        If you can, start FinchFetch from a terminal with `FINCHFETCH_DEBUG=1` set and paste what it prints.
       render: shell

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { isPasswordNeededError } from '../src/main/telegram/authErrors'
 import { ipv6Bytes, proxyAuthority } from '../src/main/network/proxyTunnel'
 
-// babak.14: QR sign-in on a two-step-verification account showed a red
+// an earlier build: QR sign-in on a two-step-verification account showed a red
 // "Account has 2FA enabled." and never reached the password step. GramJS
 // catches SESSION_PASSWORD_NEEDED inside signInUserWithQrCode and, with no
 // password callback supplied, rethrows that plain Error — no errorMessage —
@@ -19,7 +19,7 @@ test('password-needed is recognised in both GramJS error shapes', () => {
   expect(isPasswordNeededError(null)).toBe(false)
 })
 
-// babak.14: HTTP CONNECT to a Telegram DC IPv6 address went out unbracketed
+// an earlier build: HTTP CONNECT to a Telegram DC IPv6 address went out unbracketed
 // and sing-box rejected it ("invalid port ... after host").
 test('proxy authority brackets IPv6 literals only', () => {
   expect(proxyAuthority('2001:b28:f23d:f001::a', 443)).toBe('[2001:b28:f23d:f001::a]:443')

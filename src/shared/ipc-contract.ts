@@ -20,7 +20,7 @@ import type {
 /** The request/response half of the IPC surface (every IpcChannels entry except the
  * main->renderer push events, downloadUpdated, networksChanged, magnetCheckStatus, historyChanged,
  * linkReceived and updateStateChanged) — one source of truth for
- * both plexoApi (preload) and registerIpcHandlers (main), so a signature drift between the two
+ * both finchFetchApi (preload) and registerIpcHandlers (main), so a signature drift between the two
  * is a compile error instead of a runtime one. */
 export interface IpcContract {
   listInterfaces: { args: []; result: NetworkInterfaceInfo[] }
@@ -77,7 +77,7 @@ export interface IpcContract {
   updateState: { args: []; result: UpdateState }
   /** Downloads the update found while automatic updates are off. */
   downloadUpdate: { args: []; result: void }
-  /** Installs a downloaded update by restarting Plexo. */
+  /** Installs a downloaded update by restarting FinchFetch. */
   restartToUpdate: { args: []; result: void }
   /** Answers with a dialog even when there's nothing new. */
   checkForUpdates: { args: []; result: void }

@@ -108,9 +108,9 @@
   --radius: 8px;
 }
 
-/* Maps shadcn/Base UI's expected semantic tokens onto Plexo's existing palette above, instead of
+/* Maps shadcn/Base UI's expected semantic tokens onto FinchFetch's existing palette above, instead of
    introducing a second, parallel color system. Tailwind only generates `bg-primary`-style
-   utilities for names declared here, in `@theme` — so this can freely reuse Plexo's own custom
+   utilities for names declared here, in `@theme` — so this can freely reuse FinchFetch's own custom
    property *values* (e.g. --color-accent) without colliding with their names, since only the
    left-hand names below become Tailwind tokens. */
 @theme inline {
@@ -148,7 +148,7 @@
   :root {
     --hero-bg: linear-gradient(180deg, #202325 0%, #1b1e20 100%);
     --hero-border: #2b2f33;
-    /* Graphite instrument-panel background — exact hex values from the "Plexo v2" design doc. */
+    /* Graphite instrument-panel background — exact hex values from the "FinchFetch v2" design doc. */
     --bg: #1b1e20;
     --bg-secondary: #202325;
     --bg-tertiary: #202325;
@@ -266,7 +266,7 @@
 
 /* Four whole periods of the combine diagram's "6 8" dashes, so each loop ends exactly where the
    next begins: an offset that isn't a multiple of 14 makes the dashes hitch once a loop. */
-@keyframes plexo-dash {
+@keyframes finchfetch-dash {
   to {
     stroke-dashoffset: -56;
   }
@@ -275,7 +275,7 @@
 /* A network that just joined the download traces its path into the combine node, once, then
    hands over to its dashes. Drawn on a separate path with pathLength 1, so the dash pattern here
    doesn't fight the flowing one. Ends invisible: with reduced motion it simply doesn't show. */
-@keyframes plexo-draw-in {
+@keyframes finchfetch-draw-in {
   from {
     stroke-dashoffset: 1;
     opacity: 1;
@@ -291,7 +291,7 @@
 }
 
 /* The combine node's ring swelling out once as a network joins. Ends invisible, like the above. */
-@keyframes plexo-pulse {
+@keyframes finchfetch-pulse {
   from {
     transform: scale(1);
     opacity: 0.9;
@@ -304,7 +304,7 @@
 
 /* "+12 MB/s" beside the total speed coming in. Ends visible, so with reduced motion it is just
    there; how long it stays is up to the screen, not the animation. */
-@keyframes plexo-rise-in {
+@keyframes finchfetch-rise-in {
   from {
     opacity: 0;
     transform: translateY(3px);
@@ -315,7 +315,7 @@
   }
 }
 
-@keyframes plexo-glow {
+@keyframes finchfetch-glow {
   0%,
   100% {
     opacity: 0.45;
@@ -325,7 +325,7 @@
   }
 }
 
-@keyframes plexo-popover-in {
+@keyframes finchfetch-popover-in {
   from {
     opacity: 0;
     transform: translateY(-4px) scale(0.97);

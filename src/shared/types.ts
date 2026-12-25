@@ -230,7 +230,7 @@ export interface TelegramMediaPage {
 /** One Telegram file already on disk, as the Saved Messages list needs to recognise it:
  * a finished download from the uncapped dedup ledger, seeded from history or from the
  * destination folder itself when the download predates the ledger. `unfinished` marks a
- * `.plexo` staging file: the name is taken whatever the item's size, as at start. */
+ * `.finchfetch` staging file: the name is taken whatever the item's size, as at start. */
 export interface TelegramDownloadedEntry {
   kind: 'telegram'
   url: string
@@ -251,23 +251,19 @@ export interface TelegramCredentials {
   phone: string
 }
 
-/** Where Telegram sign-in stands, as the login dialog shows it. Credentials are the user's own
- * api_id/api_hash from my.telegram.org — unless the release build bundles Plexo's own
- * (`bundled`), in which case the api form becomes an advanced fallback. The api_hash itself
- * never crosses to the window: it's the bundled secret in release builds, and the user's own
- * is a stored secret either way. */
+/** Where Telegram sign-in stands, as the login dialog shows it. Credentials are always the
+ * user's own api_id/api_hash from my.telegram.org; FinchFetch bundles none. The api_hash
+ * itself never crosses to the window. */
 export interface TelegramAuthState {
   signedIn: boolean
   /** A stored session exists but could not be confirmed right now: still
    * reconnecting, or Telegram/the proxy unreachable. This is NOT signed
-   * out — the dialog must not offer a QR/sign-in for it (babak.18: reopening
+   * out — the dialog must not offer a QR/sign-in for it (an earlier build: reopening
    * on a dead tunnel showed sign-in while the session was intact). Unset
    * when signed in, and when genuinely signed out. */
   sessionState?: 'restoring' | 'unreachable'
-  /** The release build ships Plexo's own credentials: sign in with a phone (or the QR) alone. */
-  bundled?: boolean
-  /** The stored api registration is the user's own (not the bundled pair) — its api_hash field
-   * can stay empty and the stored keys keep winning. */
+  /** The stored api registration is the user's own — its api_hash field can
+   * stay empty and the stored keys keep winning. */
   hasOwnKeys?: boolean
   apiId?: number
   phone?: string
@@ -569,7 +565,7 @@ export interface NetworkPreference {
   off?: boolean
   /** Bytes a second all downloads together may take over it. */
   speedLimit?: number
-  /** Bytes Plexo may receive in the chosen calendar period. */
+  /** Bytes FinchFetch may receive in the chosen calendar period. */
   dataLimit?: number
   /** Defaults to month for existing settings. Weeks start Monday in local time. */
   dataLimitPeriod?: DataLimitPeriod
@@ -622,8 +618,8 @@ export interface AppSettings {
    * Unset: 12, the measured default. */
   telegramReaderCount?: TelegramReaderCount
   /** The one proxy route for Telegram and HTTP downloads (see shared/proxy).
-   * Unset: enabled, SOCKS5 127.0.0.1:10808 (v2rayN's local inbound). Disabled:
-   * direct connections, for use with TUN on. Per-network proxies from older
+   * Unset: disabled, SOCKS5 127.0.0.1:1080. Disabled means direct
+   * connections. Per-network proxies from older
    * versions (NetworkPreference.proxy) are ignored. */
   proxy?: ProxyConfig
   /** Bytes a second every download together may take, over every network; unset: no limit. */
@@ -636,12 +632,12 @@ export interface AppSettings {
   /** Active UI language code (BCP-47, matching `src/locales/<code>.json`). */
   language?: string
   browserExtensionUsed?: boolean
-  /** Whether Plexo launches automatically on system startup. */
+  /** Whether FinchFetch launches automatically on system startup. */
   openAtLogin?: boolean
-  /** Whether Plexo starts minimized to the system tray. */
+  /** Whether FinchFetch starts minimized to the system tray. */
   startMinimized?: boolean
   /** Download notifications (complete/failure toasts and the tray notice).
-   * Unset: off — this personal build stays quiet unless turned on (babak.13). */
+   * Unset: off — FinchFetch stays quiet unless turned on (an earlier build). */
   downloadNotifications?: boolean
 }
 
@@ -680,7 +676,7 @@ export interface InitialState {
   destinationDir?: string
   defaultDestinationDir?: string
   /** This computer has no keychain to seal a proxy's password with: one typed is kept only until
-   * Plexo quits (see main/settings.ts). */
+   * FinchFetch quits (see main/settings.ts). */
   noKeychain?: boolean
   openAtLogin?: boolean
   startMinimized?: boolean
@@ -790,7 +786,7 @@ export interface UsenetServer {
   connections: number
   /** A password is set. */
   hasPassword: boolean
-  /** Its password is kept only until Plexo quits: this computer offers no keychain to seal it
+  /** Its password is kept only until FinchFetch quits: this computer offers no keychain to seal it
    * with (see main/download/nzb/usenetServer.ts). */
   passwordInMemory?: boolean
   /** Its password is saved, but sealed by a keychain this session can't open (a profile from

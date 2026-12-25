@@ -184,7 +184,7 @@ export function formatWhen(time: number, now: number): string {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-/** What Plexo can download: a web link, a magnet link, or a .torrent or .nzb file on this
+/** What FinchFetch can download: a web link, a magnet link, or a .torrent or .nzb file on this
  * computer. */
 export function acceptedLink(text: string): string | null {
   const link = text.trim()

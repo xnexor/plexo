@@ -12,13 +12,13 @@ export const autostart = createAutostartService({
   packaged: app.isPackaged,
   isolated: Boolean(testKnobs.userDataDir),
   executable: process.env.APPIMAGE || process.execPath,
-  desktopPath: join(testKnobs.userDataDir || configDir, 'autostart', 'plexo.desktop'),
+  desktopPath: join(testKnobs.userDataDir || configDir, 'autostart', 'finchfetch.desktop'),
   loginItems: {
     get: (options) => app.getLoginItemSettings(options),
     set: (settings) => app.setLoginItemSettings(settings)
   },
   report: (error) => {
     reportFailure('preferences', error)
-    console.error('[plexo] could not update startup registration', error)
+    console.error('[finchfetch] could not update startup registration', error)
   }
 })

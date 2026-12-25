@@ -1,5 +1,9 @@
 import { enabledNetworkIds } from '@shared/networkPreferences'
-import { downloadedTelegramMediaItems, newTelegramMediaItems } from '@shared/telegramDedup'
+import {
+  newTelegramMediaItems,
+  partitionTelegramMediaItems,
+  TelegramMediaClassifier
+} from '@shared/telegramDedup'
 import { needsEnabledNetwork } from '@shared/proxy'
 import type {
   TelegramAuthState,
@@ -29,7 +33,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog'
 import { Input } from './ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
-/** Telegram, as Plexo reaches it: the user's own session, and only Saved Messages — the "me"
+/** Telegram, as FinchFetch reaches it: the user's own session, and only Saved Messages — the "me"
  * peer every request here is hard-pinned to. Signed in, it lists the media there; a pick of it
  * starts downloads the manager runs like any other. */
 
@@ -54,10 +58,10 @@ function TelegramPanel({ onDone }: { onDone: () => void }): React.JSX.Element {
 
   useEffect(() => {
     let stale = false
-    void window.plexo.telegramState().then((state) => {
+    void window.finchFetch.telegramState().then((state) => {
       if (!stale) setAuth(state)
     })
-    const unsubscribe = window.plexo.onTelegramAuth((state) => setAuth(state))
+    const unsubscribe = window.finchFetch.onTelegramAuth((state) => setAuth(state))
     return () => {
       stale = true
       unsubscribe()
@@ -83,8 +87,8 @@ function TelegramPanel({ onDone }: { onDone: () => void }): React.JSX.Element {
           </div>
         </div>
         <p className="mt-1.5 text-[12px] leading-[1.5] text-[var(--text-secondary)]">
-          Plexo is an unofficial Telegram client: signing in grants it full access to your account,
-          though it reads nothing but Saved Messages.
+          FinchFetch is an unofficial Telegram client: signing in grants it full access to your
+          account, though it reads nothing but Saved Messages.
         </p>
       </div>
       {auth === null ? (
@@ -103,7 +107,7 @@ function TelegramPanel({ onDone }: { onDone: () => void }): React.JSX.Element {
 }
 
 /** A stored session Telegram has not rejected, but the route to it is down
- * (babak.18): say that plainly and offer a retry — never the QR/sign-in,
+ * (an earlier build): say that plainly and offer a retry — never the QR/sign-in,
  * which reads as 'signed out' and invites a needless re-login. Restore also
  * retries by itself with backoff in main. */
 function TelegramUnreachable({ auth }: { auth: TelegramAuthState }): React.JSX.Element {
@@ -131,7 +135,7 @@ function TelegramUnreachable({ auth }: { auth: TelegramAuthState }): React.JSX.E
         disabled={busy || restoring}
         onClick={() => {
           setBusy(true)
-          void window.plexo
+          void window.finchFetch
             .telegramRestore()
             .catch(() => {})
             .finally(() => setBusy(false))
@@ -153,7 +157,7 @@ function SignOut(): React.JSX.Element {
       disabled={busy}
       onClick={() => {
         setBusy(true)
-        void window.plexo.telegramLogout().catch(() => setBusy(false))
+        void window.finchFetch.telegramLogout().catch(() => setBusy(false))
       }}
     >
       Sign out
@@ -164,11 +168,11 @@ function SignOut(): React.JSX.Element {
 const fieldLabelClass = 'w-24 shrink-0 text-[12.5px] text-[var(--text-secondary)]'
 const errorClass = 'text-[12px] leading-[1.4] text-[var(--color-danger)]'
 
-/** The sign-in steps, driven by what main reports: a QR to scan (default, when credentials to
- * power one exist — Plexo's own in a bundled release, else the user's from an earlier
- * sign-in), then the code or the two-step-verification password if those flows are used. */
+/** The sign-in steps, driven by what main reports: a QR to scan (default, when the user's
+ * own credentials from an earlier sign-in exist), then the code or the
+ * two-step-verification password if those flows are used. */
 function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element {
-  const canQr = auth.bundled === true || auth.hasOwnKeys === true
+  const canQr = auth.hasOwnKeys === true
   const [mode, setMode] = useState<'qr' | 'form'>(canQr ? 'qr' : 'form')
   const [apiId, setApiId] = useState(auth.apiId ? String(auth.apiId) : '')
   const [apiHash, setApiHash] = useState('')
@@ -176,10 +180,9 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  // Bundled builds lead with Plexo's own credentials; the user's own api keys are one toggle
-  // away — the api_hash never comes prefilled (main never sends it), and stored own keys keep
+  // The api_hash never comes prefilled (main never sends it), and stored own keys keep
   // winning while the fields stay empty (see main's startLogin).
-  const [showApi, setShowApi] = useState(auth.bundled !== true)
+  const [showApi, setShowApi] = useState(auth.hasOwnKeys !== true)
 
   const run = (work: () => Promise<void>): void => {
     setBusy(true)
@@ -188,7 +191,7 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
 
   const startQr = useCallback((): void => {
     // Failures arrive as state pushes from main; the dialog just shows them.
-    void window.plexo.telegramStartQrLogin().catch(() => {})
+    void window.finchFetch.telegramStartQrLogin().catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -201,7 +204,7 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
         className="flex flex-col gap-3 px-5 py-4"
         onSubmit={(event) => {
           event.preventDefault()
-          run(() => window.plexo.telegramSubmitPassword(password))
+          run(() => window.finchFetch.telegramSubmitPassword(password))
         }}
       >
         <p className="text-[12.5px] leading-[1.5]">
@@ -237,7 +240,7 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
         className="flex flex-col gap-3 px-5 py-4"
         onSubmit={(event) => {
           event.preventDefault()
-          run(() => window.plexo.telegramSubmitCode(code))
+          run(() => window.finchFetch.telegramSubmitCode(code))
         }}
       >
         <p className="text-[12.5px] leading-[1.5]">
@@ -318,7 +321,7 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
       onSubmit={(event) => {
         event.preventDefault()
         run(() =>
-          window.plexo.telegramStartLogin({
+          window.finchFetch.telegramStartLogin({
             apiId: Number(apiId),
             apiHash,
             phone
@@ -328,7 +331,7 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
     >
       {needsApiFields ? (
         <p className="text-[12.5px] leading-[1.5]">
-          Plexo needs an <span className="font-medium">api_id</span> and{' '}
+          FinchFetch needs an <span className="font-medium">api_id</span> and{' '}
           <span className="font-medium">api_hash</span> of your own: create an app at
           my.telegram.org → API development tools, and enter them here with your phone number.
         </p>
@@ -377,14 +380,14 @@ function TelegramLogin({ auth }: { auth: TelegramAuthState }): React.JSX.Element
           autoFocus={!needsApiFields}
         />
       </div>
-      {(auth.bundled === true || auth.hasOwnKeys === true) && (
+      {auth.hasOwnKeys === true && (
         <Button
           type="button"
           variant="ghost"
           size="xs"
           onClick={() => setShowApi((shown) => !shown)}
         >
-          {showApi ? 'Use Plexo’s api keys instead' : 'Use your own api keys (advanced)'}
+          {showApi ? 'Use your stored api keys' : 'Enter different api keys'}
         </Button>
       )}
       {auth.error && (
@@ -420,22 +423,38 @@ function itemSize(item: TelegramMediaItem): string {
   return 'Photo'
 }
 
-/** How many new (not yet downloaded) items one load aims to show. A page from Telegram is
- * 50 messages, downloaded ones included, so reaching 50 new can take several pages. */
-const NEW_ITEMS_PER_LOAD = 50
-/** Auto-paging's bound per load: 100 pages is 5,000 messages, far past any real backlog of
- * downloaded batches; hitting it shows what was found; Refresh tries again. */
-const MAX_AUTO_PAGES = 100
+/** Rows rendered at once. The scan itself always covers all of Saved Messages;
+ * this only keeps a backlog of thousands from locking the dialog while it
+ * paints. Download all queues every new item, rendered or not. */
+const ROWS_PER_RENDER = 250
 
-/** Saved Messages' downloadable media, each row ticked to be downloaded. Starting them hands
- * each to the manager, queue and all. Only new media shows (see newTelegramMediaItems), and loading
- * pages past the already-downloaded batches by itself until a full batch of new media is
- * showing — opening the dialog lands on the first undownloaded batch — there is no Load older
- * button to click through history with; download the batch, reopen, and the next
- * undownloaded batch is there. Downloaded media stays hidden even after its file or
- * folder is deleted or moved — the permanent ledger remembers it — and comes back
- * only under the explicit "Show downloaded" choice, where ticking a row is the
- * user's deliberate re-download. */
+interface ScanProgress {
+  pages: number
+  checked: number
+  newFound: number
+  complete: boolean
+  cancelled: boolean
+}
+
+interface QueueProgress {
+  done: number
+  total: number
+  skipped: number
+  failed: number
+  cancelled: boolean
+}
+
+/**
+ * Saved Messages' downloadable media. Opening the dialog scans the whole of
+ * Saved Messages — every page, not a 50-item batch — and lists every file the
+ * permanent ledger does not already know. Scanning starts no download.
+ * "Download all" queues every new file; the manager still runs one download
+ * at a time and refuses duplicates again at start, so a stale list can never
+ * queue a second copy. Downloaded media stays hidden even after its file or
+ * folder is deleted or moved — the ledger remembers it — and comes back only
+ * under the explicit "Show downloaded" choice, where ticking a row is the
+ * user's deliberate re-download.
+ */
 function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Element {
   const history = useAppStore((store) => store.history)
   const downloads = useAppStore((store) => store.downloads)
@@ -448,11 +467,21 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
 
   const [items, setItems] = useState<TelegramMediaItem[]>([])
   const [downloaded, setDownloaded] = useState<TelegramDownloadedEntry[]>([])
-  const [loading, setLoading] = useState(true)
+  const [scan, setScan] = useState<ScanProgress>({
+    pages: 0,
+    checked: 0,
+    newFound: 0,
+    complete: false,
+    cancelled: false
+  })
+  const [scanning, setScanning] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [showDownloaded, setShowDownloaded] = useState(false)
-  const [starting, setStarting] = useState(false)
+  const [queue, setQueue] = useState<QueueProgress | null>(null)
+  const [renderLimit, setRenderLimit] = useState(ROWS_PER_RENDER)
+  const scanGeneration = useRef(0)
+  const queueGeneration = useRef(0)
   const startedRef = useRef(false)
   // Read on a clock, not in render (impure), like the downloads list's "when"s.
   const [now, setNow] = useState(() => Date.now())
@@ -460,14 +489,40 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     const interval = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(interval)
   }, [])
-
-  const entries = useMemo(
-    () => [...history, ...Object.values(downloads), ...downloaded],
-    [history, downloads, downloaded]
+  // Closing the dialog stops a scan or a queueing run where it stands;
+  // downloads already queued keep going in the manager.
+  useEffect(
+    () => () => {
+      scanGeneration.current += 1
+      queueGeneration.current += 1
+    },
+    []
   )
-  const newItems = useMemo(() => newTelegramMediaItems(items, entries), [items, entries])
-  const downloadedIds = useMemo(
-    () => new Set(downloadedTelegramMediaItems(items, entries).map((item) => item.messageId)),
+
+  // Only a Telegram download's identity matters here, not its progress: keying
+  // on identity keeps a running download's byte updates from re-classifying
+  // the whole list several times a second.
+  const telegramDownloadKey = Object.values(downloads)
+    .filter((download) => download.kind === 'telegram')
+    .map(
+      (download) =>
+        `${download.id}\0${download.url}\0${download.fileId ?? ''}\0${download.fileName}\0${download.totalBytes}`
+    )
+    .join('\n')
+  const entries = useMemo(
+    () => [
+      ...history,
+      ...Object.values(useAppStore.getState().downloads).filter(
+        (download) => download.kind === 'telegram'
+      ),
+      ...downloaded
+    ],
+    // telegramDownloadKey stands in for the downloads object (see above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, downloaded, telegramDownloadKey]
+  )
+  const { newItems, downloadedIds } = useMemo(
+    () => partitionTelegramMediaItems(items, entries),
     [items, entries]
   )
   // Shown downloaded rows are still de-duplicated within the list itself; only the
@@ -476,73 +531,111 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
     () => (showDownloaded ? newTelegramMediaItems(items, []) : newItems),
     [showDownloaded, items, newItems]
   )
+  const renderedItems = visibleItems.slice(0, renderLimit)
 
-  /** Loads the first NEW_ITEMS_PER_LOAD new items, paging past already-downloaded batches
-   * on its own (there is no Load older button: download the batch, reopen, and the next
-   * undownloaded batch loads the same way). Stops at the end of Saved Messages, a cursor
-   * that stops advancing, or MAX_AUTO_PAGES; pages already fetched stay listed if a later
-   * one fails. */
-  const loadPage = useCallback(
-    async (destination: string = destinationDir): Promise<void> => {
-      setLoading(true)
-      setError(null)
-      // Seed the permanent ledger from history and the destination folder before
-      // listing, so files downloaded before the ledger existed, fallen out of capped
-      // history, or deleted/moved since are hidden instead of offered as new again.
-      // Seeding only adds records. A seeding failure only leaves the old view; the
-      // manager still refuses duplicates at start.
-      let seeded: TelegramDownloadedEntry[] = []
-      try {
-        seeded = await window.plexo.telegramDownloadedEntries(destination)
-        setDownloaded(seeded)
-      } catch (cause) {
-        setError(describeError(cause))
+  /**
+   * Scans all of Saved Messages, page by page, classifying each page against
+   * the ledger as it arrives so progress is real and the work stays linear.
+   * The list is published as pages land (throttled to every few pages on a
+   * huge backlog) and always at the end. Stops at the end of Saved Messages,
+   * a cursor that stops advancing, an error, or the user's Stop — a partial
+   * scan is labelled as such and Download all stays off until a scan
+   * completes, so "all" never quietly means "the part we reached".
+   */
+  const loadAll = useCallback(async (destination: string): Promise<void> => {
+    const generation = ++scanGeneration.current
+    const current = (): boolean => scanGeneration.current === generation
+    setScanning(true)
+    setError(null)
+    setRenderLimit(ROWS_PER_RENDER)
+    setScan({ pages: 0, checked: 0, newFound: 0, complete: false, cancelled: false })
+    // Seed the permanent ledger from history and the destination folder before
+    // listing, so files downloaded before the ledger existed, fallen out of capped
+    // history, or deleted/moved since are hidden instead of offered as new again.
+    // Seeding only adds records. A seeding failure only leaves the old view; the
+    // manager still refuses duplicates at start.
+    let seeded: TelegramDownloadedEntry[] = []
+    try {
+      seeded = await window.finchFetch.telegramDownloadedEntries(destination)
+      if (!current()) return
+      setDownloaded(seeded)
+    } catch (cause) {
+      if (current()) setError(describeError(cause))
+    }
+    const state = useAppStore.getState()
+    const classifier = new TelegramMediaClassifier([
+      ...state.history,
+      ...Object.values(state.downloads),
+      ...seeded
+    ])
+    const collected: TelegramMediaItem[] = []
+    let cursor: number | undefined
+    let pages = 0
+    try {
+      for (;;) {
+        const page = await window.finchFetch.telegramListMedia(cursor, 100)
+        if (!current()) return
+        pages += 1
+        collected.push(...page.items)
+        classifier.add(page.items)
+        const cursorStuck =
+          page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
+        const complete = page.exhausted || page.nextOffsetId === undefined || cursorStuck
+        setScan({
+          pages,
+          checked: collected.length,
+          newFound: classifier.newItems.length,
+          complete,
+          cancelled: false
+        })
+        if (complete || pages % 5 === 0) setItems([...collected])
+        if (complete) break
+        cursor = page.nextOffsetId
       }
-      const entries = [...history, ...Object.values(downloads), ...seeded]
-      let collected: TelegramMediaItem[] = []
-      let cursor: number | undefined
-      try {
-        for (let pages = 0; pages < MAX_AUTO_PAGES; pages++) {
-          const page = await window.plexo.telegramListMedia(cursor)
-          collected = [...collected, ...page.items]
-          setItems(collected)
-          if (newTelegramMediaItems(collected, entries).length >= NEW_ITEMS_PER_LOAD) break
-          const cursorStuck =
-            page.nextOffsetId !== undefined && cursor !== undefined && page.nextOffsetId >= cursor
-          if (page.exhausted || page.nextOffsetId === undefined || cursorStuck) break
-          cursor = page.nextOffsetId
-        }
-      } catch (cause) {
-        setError(describeError(cause))
-      } finally {
-        setLoading(false)
-      }
-    },
-    [history, downloads, destinationDir]
-  )
+    } catch (cause) {
+      if (!current()) return
+      setItems([...collected])
+      setError(describeError(cause))
+    } finally {
+      if (current()) setScanning(false)
+    }
+  }, [])
 
   useEffect(() => {
     if (startedRef.current) return
     startedRef.current = true
-    void loadPage()
+    void loadAll(destinationDir)
     if (interfaces.length === 0) void loadInterfaces()
-  }, [loadPage, interfaces.length, loadInterfaces])
+    // destinationDir is the folder at first open; later changes re-scan explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadAll, interfaces.length, loadInterfaces])
+
+  const stopScan = (): void => {
+    scanGeneration.current += 1
+    setScanning(false)
+    setScan((previous) => ({ ...previous, cancelled: true }))
+  }
 
   const chooseDestination = async (): Promise<void> => {
-    const dir = await window.plexo.chooseDestinationFolder(destinationDir).catch(() => null)
+    const dir = await window.finchFetch.chooseDestinationFolder(destinationDir).catch(() => null)
     if (dir) {
       setDestinationDir(dir)
-      // The new folder's files are already-downloaded too: re-seed and re-list.
-      void loadPage(dir)
+      // The new folder's files are already-downloaded too: re-seed and re-scan.
+      void loadAll(dir)
     }
   }
 
-  const downloadSelected = (): void => {
-    if (selected.size === 0) return
-    setStarting(true)
-    // Honour the saved network selection (Settings and New download share it), like New
-    // download does; Telegram downloads used to silently re-enable every detected
-    // interface. With the proxy route on no network needs to be on — the manager
+  /**
+   * Queues picks one by one, reporting progress, so a backlog of thousands
+   * never fires thousands of starts at once and Stop queueing means exactly
+   * that. A pick the manager refuses as a duplicate is counted as skipped,
+   * not an error that stops the rest. Downloads already queued are the
+   * manager's; it runs one at a time.
+   */
+  const queueDownloads = async (picks: TelegramMediaItem[]): Promise<void> => {
+    if (picks.length === 0 || queue) return
+    // Honour the saved network selection (Settings and New download share it).
+    // With the proxy route on no network needs to be on — the manager
     // attributes the download to a present network as its label/limits carrier.
     // Direct (proxy off), all off still means none start.
     const interfaceIds = enabledNetworkIds(
@@ -550,14 +643,27 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
       interfaces.map((iface) => iface.id)
     )
     if (interfaceIds.length === 0 && needsEnabledNetwork('telegram', proxy)) {
-      setStarting(false)
       setError('All networks are off — turn one on in Settings to download.')
       return
     }
-    const picks = visibleItems.filter((item) => selected.has(item.messageId))
+    const generation = ++queueGeneration.current
+    const progress: QueueProgress = {
+      done: 0,
+      total: picks.length,
+      skipped: 0,
+      failed: 0,
+      cancelled: false
+    }
+    setQueue({ ...progress })
+    setError(null)
+    let lastError: string | null = null
     for (const item of picks) {
-      window.plexo
-        .startDownload({
+      if (queueGeneration.current !== generation) {
+        progress.cancelled = true
+        break
+      }
+      try {
+        await window.finchFetch.startDownload({
           kind: 'telegram',
           messageId: item.messageId,
           fileId: item.fileId,
@@ -574,9 +680,31 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           // download it again; new rows never carry this.
           ...(downloadedIds.has(item.messageId) && { allowRedownload: true })
         })
-        .catch((cause) => setError(describeError(cause)))
+      } catch (cause) {
+        const message = describeError(cause)
+        if (/^Already downloaded|^Already downloading/.test(message)) progress.skipped += 1
+        else {
+          progress.failed += 1
+          lastError = message
+        }
+      }
+      progress.done += 1
+      if (queueGeneration.current === generation) setQueue({ ...progress })
     }
-    onDone()
+    if (queueGeneration.current !== generation) return
+    if (lastError && progress.failed > 0) {
+      setError(
+        `${progress.failed} of ${progress.total} could not be queued. Last error: ${lastError}`
+      )
+    }
+    // Everything queued: close onto the downloads list. A stopped or partly
+    // failed run stays open so its summary is read, not guessed at.
+    if (!progress.cancelled && progress.failed === 0) onDone()
+  }
+
+  const stopQueueing = (): void => {
+    queueGeneration.current += 1
+    setQueue((previous) => (previous ? { ...previous, cancelled: true } : previous))
   }
 
   const toggle = (messageId: number, on: boolean): void =>
@@ -589,6 +717,7 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
 
   const picked = visibleItems.filter((item) => selected.has(item.messageId))
   const pickedBytes = picked.reduce((sum, item) => sum + item.totalBytes, 0)
+  const newBytes = newItems.reduce((sum, item) => sum + item.totalBytes, 0)
   const noNetworks =
     needsEnabledNetwork('telegram', proxy) &&
     interfaces.length > 0 &&
@@ -609,12 +738,10 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
       }
       return next
     })
+  const queueing = queue !== null && !queue.cancelled && queue.done < queue.total
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Always visible above the scrolling list: the chat may have gained files while this
-          was open, so the list can be asked for its newest page again. Ticks stay on rows
-          that are still there. */}
       <div className="flex items-center justify-between px-5 pt-2">
         <span className="flex items-center gap-3">
           {newItems.length > 0 && (
@@ -634,7 +761,10 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
           <label className="flex items-center gap-2 text-[12px] font-medium">
             <Checkbox
               checked={showDownloaded}
-              onCheckedChange={(checked) => setShowDownloaded(checked)}
+              onCheckedChange={(checked) => {
+                setShowDownloaded(checked)
+                setRenderLimit(ROWS_PER_RENDER)
+              }}
             />
             Show downloaded
           </label>
@@ -647,24 +777,58 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Refresh"
-                disabled={loading}
-                onClick={() => void loadPage()}
+                disabled={scanning || queueing}
+                onClick={() => void loadAll(destinationDir)}
               >
                 <RotateCw aria-hidden />
               </Button>
             }
           />
-          <TooltipContent>Refresh — list the newest files again</TooltipContent>
+          <TooltipContent>Refresh — scan all of Saved Messages again</TooltipContent>
         </Tooltip>
       </div>
+      {(scanning || scan.cancelled || (!scan.complete && scan.checked > 0)) && (
+        <div className="flex items-center gap-3 px-5 pt-2" aria-live="polite">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {scanning
+              ? `Scanning Saved Messages… ${scan.checked} checked · ${scan.newFound} new`
+              : scan.cancelled
+                ? `Scan stopped — ${scan.checked} checked · ${scan.newFound} new so far. Refresh to scan everything.`
+                : `Scan incomplete — ${scan.checked} checked · ${scan.newFound} new so far.`}
+          </span>
+          {scanning && (
+            <Button type="button" variant="outline" size="xs" onClick={stopScan}>
+              Stop scanning
+            </Button>
+          )}
+        </div>
+      )}
+      {queue && (
+        <div className="flex items-center gap-3 px-5 pt-2" aria-live="polite">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {queueing
+              ? `Queueing ${queue.done} of ${queue.total}…`
+              : queue.cancelled
+                ? `Queueing stopped at ${queue.done} of ${queue.total}. Queued downloads keep going one at a time.`
+                : `Queued ${queue.done - queue.skipped - queue.failed} of ${queue.total}` +
+                  (queue.skipped > 0 ? ` · ${queue.skipped} already downloaded, skipped` : '') +
+                  (queue.failed > 0 ? ` · ${queue.failed} failed` : '')}
+          </span>
+          {queueing && (
+            <Button type="button" variant="outline" size="xs" onClick={stopQueueing}>
+              Stop queueing
+            </Button>
+          )}
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
-        {visibleItems.length === 0 && !loading && !error ? (
+        {visibleItems.length === 0 && !scanning && !error ? (
           <p className="py-8 text-center text-[12.5px] text-muted-foreground">
             No new media in Saved Messages — everything here is already downloaded.
           </p>
         ) : (
           <div role="group" aria-label="Saved Messages media">
-            {visibleItems.map((item) => (
+            {renderedItems.map((item) => (
               <label
                 key={item.messageId}
                 className="flex items-center gap-3 rounded-lg px-1 py-1.5"
@@ -694,10 +858,25 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
                 </span>
               </label>
             ))}
+            {visibleItems.length > renderedItems.length && (
+              <div className="flex items-center justify-center gap-3 py-3">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  Showing {renderedItems.length} of {visibleItems.length}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setRenderLimit((limit) => limit + ROWS_PER_RENDER)}
+                >
+                  Show more
+                </Button>
+              </div>
+            )}
           </div>
         )}
-        {loading && (
-          <p className="py-3 text-center font-mono text-[11px] text-muted-foreground">Loading…</p>
+        {scanning && visibleItems.length === 0 && (
+          <p className="py-3 text-center font-mono text-[11px] text-muted-foreground">Scanning…</p>
         )}
         {error && (
           <p role="alert" className={cn('py-2 text-center', errorClass)}>
@@ -706,7 +885,13 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
         )}
       </div>
       <div className="flex items-center gap-2 border-t-[0.5px] border-border px-5 py-3">
-        <Button type="button" variant="ghost" size="xs" onClick={() => void chooseDestination()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={queueing}
+          onClick={() => void chooseDestination()}
+        >
           <FolderOpen data-icon="inline-start" />
           {destinationDir.split(/[\\/]/).pop() || destinationDir}
         </Button>
@@ -718,8 +903,17 @@ function SavedMessagesBrowser({ onDone }: { onDone: () => void }): React.JSX.Ele
         <div className="flex-1" />
         <Button
           type="button"
-          disabled={starting || picked.length === 0 || noNetworks}
-          onClick={downloadSelected}
+          variant="outline"
+          disabled={queueing || scanning || !scan.complete || newItems.length === 0 || noNetworks}
+          onClick={() => void queueDownloads(newItems)}
+        >
+          <Send data-icon="inline-start" />
+          {`Download all ${newItems.length}${newBytes > 0 ? ` · ${formatBytes(newBytes)}` : ''}`}
+        </Button>
+        <Button
+          type="button"
+          disabled={queueing || picked.length === 0 || noNetworks}
+          onClick={() => void queueDownloads(picked)}
         >
           <Send data-icon="inline-start" />
           {picked.length === 0

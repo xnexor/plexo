@@ -1,6 +1,6 @@
 /**
  * The shared pool of file-DC sender connections, one pool per data center for
- * the whole service — not one per download. Before babak.17 every file source
+ * the whole service — not one per download. Before an earlier build every file source
  * built its own pool and minted fresh per-DC auth keys for every file, stall
  * rebuild and sender replacement; a creation abandoned by its guard (abort or
  * timeout) also leaked an authorized sender nobody ever disconnected. This
@@ -13,7 +13,7 @@
  * releases it. Retiring senders still count toward the cap while they close,
  * so replacements cannot overshoot the socket count during churn.
  *
- * babak.18: a transient network failure no longer evicts a sender on the
+ * an earlier build: a transient network failure no longer evicts a sender on the
  * spot. GramJS senders auto-reconnect with the same auth key and resend
  * pending requests; disconnecting one for a tunnel drop fought that and
  * minted a replacement (connect + authorization export/import) per reader

@@ -41,7 +41,7 @@ index 771a87f..88f4893 100644
    }
  
 +  /**
-+   * Plexo: dials `addr` again, under `key` rather than the address, so it doesn't count as a
++   * FinchFetch: dials `addr` again, under `key` rather than the address, so it doesn't count as a
 +   * duplicate of the peer already there, and shakes hands with `peerId` (hex) rather than the
 +   * client's, so the remote end sees a client of its own. No reconnects: the caller re-adds it.
 +   * Dialled next: the peer is known to answer, unlike most of a queue fed by trackers and DHT.

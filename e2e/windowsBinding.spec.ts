@@ -60,9 +60,9 @@ test.describe('Windows adapter pinning', () => {
   })
 
   test('an adapter that does not exist fails the connection, not the caller', async () => {
-    const socket = connectFrom(undefined, host, port, 'Plexo nonexistent test adapter')
+    const socket = connectFrom(undefined, host, port, 'FinchFetch nonexistent test adapter')
     const [error] = await once(socket, 'error')
-    expect(error.message).toContain('Plexo nonexistent test adapter')
+    expect(error.message).toContain('FinchFetch nonexistent test adapter')
   })
 
   test('a pinned connection cancelled mid-connect closes cleanly', async () => {

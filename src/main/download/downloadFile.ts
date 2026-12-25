@@ -1,6 +1,7 @@
 import { createWriteStream, type WriteStream } from 'node:fs'
 import { lstat, open, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
+import { STAGING_SUFFIXES } from './staging'
 
 /** Per stream: 32 streams hold at most 16 MiB. A full buffer is also what tells Auto the disk is
  * behind (see concurrency.ts): larger, and it hears it later. */
@@ -71,13 +72,19 @@ export class DownloadFile {
       const candidateStem = candidateCharacters.join('')
       const candidate = join(directory, `${candidateStem}${suffix}${extension}`)
       if (candidate !== destinationPath) {
-        const partialExists = await lstat(`${candidate}.plexo`).then(
-          () => true,
-          (error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return false
-            throw error
-          }
-        )
+        const partialExists = (
+          await Promise.all(
+            STAGING_SUFFIXES.map((suffix) =>
+              lstat(`${candidate}${suffix}`).then(
+                () => true,
+                (error: NodeJS.ErrnoException) => {
+                  if (error.code === 'ENOENT') return false
+                  throw error
+                }
+              )
+            )
+          )
+        ).some(Boolean)
         if (partialExists) continue
       }
       await beforeAttempt(candidate)

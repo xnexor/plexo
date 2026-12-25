@@ -4,21 +4,21 @@ const BLOCK = 1024 * 1024
 
 test.use({
   appEnv: {
-    PLEXO_E2E_BLOCK_BYTES: String(BLOCK),
-    PLEXO_E2E_HEDGE_MS: '2000',
-    PLEXO_E2E_SLOW_WARMUP_MS: '5000',
-    PLEXO_E2E_SLOW_FOR_MS: '10000'
+    FINCHFETCH_E2E_BLOCK_BYTES: String(BLOCK),
+    FINCHFETCH_E2E_HEDGE_MS: '2000',
+    FINCHFETCH_E2E_SLOW_WARMUP_MS: '5000',
+    FINCHFETCH_E2E_SLOW_FOR_MS: '10000'
   }
 })
 
 test('a disk-held range is not fetched again while other streams finish @smoke', async ({
-  plexo,
+  finchfetch,
   serve
 }) => {
   // The first write to reach the disk takes 3 s. Writes are gathered (see chunkDownloader.ts),
   // so it can go down on its own or together with others: either way it is held. Its writer
   // fills and its reader stops long before the other streams have finished their blocks.
-  await plexo.evaluateMain(() => {
+  await finchfetch.evaluateMain(() => {
     const fs = process.getBuiltinModule('node:fs') as typeof import('node:fs')
     type Write = (this: { start: number }, ...args: unknown[]) => void
     const prototype = fs.WriteStream.prototype as unknown as Record<'_write' | '_writev', Write>
@@ -39,10 +39,10 @@ test('a disk-held range is not fetched again while other streams finish @smoke',
     }
   }, null)
   const origin = await serve({ size: 4 * BLOCK })
-  await plexo.start(origin.url(), origin.sha256, { connections: 4 })
-  await plexo.waitForHttpStatus('completed', 15000)
+  await finchfetch.start(origin.url(), origin.sha256, { connections: 4 })
+  await finchfetch.waitForHttpStatus('completed', 15000)
 
-  const heldWriterStart = await plexo.evaluateMain(
+  const heldWriterStart = await finchfetch.evaluateMain(
     () => (globalThis as unknown as { heldWriterStart?: number }).heldWriterStart,
     null
   )

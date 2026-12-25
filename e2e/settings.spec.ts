@@ -5,10 +5,10 @@ import { expect, test } from './fixtures'
 
 /** The destination picker goes through native OS UI — stub it. */
 async function stubNativeUi(
-  plexo: import('./fixtures').PlexoApp,
+  finchfetch: import('./fixtures').FinchFetchApp,
   destination: string
 ): Promise<void> {
-  await plexo.evaluateMain(({ dialog }, dest) => {
+  await finchfetch.evaluateMain(({ dialog }, dest) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dest] })) as never
   }, destination)
 }
@@ -17,14 +17,17 @@ async function stubNativeUi(
  * toDisplayPath), and on Windows the temp folder these tests run in is under home, so the full
  * path never appears there. What is saved is still the full path, which the tests below read
  * from app-settings.json where it matters. */
-async function shown(plexo: import('./fixtures').PlexoApp, folder: string): Promise<string> {
-  const home = await plexo.evaluateMain(({ app }) => app.getPath('home'), null)
+async function shown(
+  finchfetch: import('./fixtures').FinchFetchApp,
+  folder: string
+): Promise<string> {
+  const home = await finchfetch.evaluateMain(({ app }) => app.getPath('home'), null)
   return toDisplayPath(folder, home)
 }
 
 test.describe('pinned default download location & settings preferences', () => {
-  test('Settings dialog opens via status bar button and shortcut', async ({ plexo }) => {
-    const page = plexo.page
+  test('Settings dialog opens via status bar button and shortcut', async ({ finchfetch }) => {
+    const page = finchfetch.page
     // Open via status bar button
     const settingsBtn = page.getByRole('button', { name: 'Settings', exact: true })
     await expect(settingsBtn).toBeVisible()
@@ -35,19 +38,22 @@ test.describe('pinned default download location & settings preferences', () => {
     await expect(dialog).toBeHidden()
 
     // Open via keyboard shortcut
-    const isMac = await plexo.evaluateMain(() => process.platform === 'darwin', null)
+    const isMac = await finchfetch.evaluateMain(() => process.platform === 'darwin', null)
     await page.keyboard.press(isMac ? 'Meta+,' : 'Control+,')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toBeHidden()
   })
 
-  test('pinned default download directory persists across relaunches', async ({ plexo, dirs }) => {
+  test('pinned default download directory persists across relaunches', async ({
+    finchfetch,
+    dirs
+  }) => {
     const customDir = join(dirs.dest, 'PinnedDownloads')
     await mkdir(customDir, { recursive: true })
-    await stubNativeUi(plexo, customDir)
+    await stubNativeUi(finchfetch, customDir)
 
-    const page = plexo.page
+    const page = finchfetch.page
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     await expect(dialog).toBeVisible()
@@ -60,23 +66,23 @@ test.describe('pinned default download location & settings preferences', () => {
     await expect(dialog).toBeHidden()
 
     // Verify New download defaults to pinned folder
-    await plexo.newDownload()
+    await finchfetch.newDownload()
     const newDownloadDialog = page.getByRole('dialog', { name: 'New download' })
-    await expect(newDownloadDialog.getByText(await shown(plexo, customDir))).toBeVisible()
+    await expect(newDownloadDialog.getByText(await shown(finchfetch, customDir))).toBeVisible()
     await page.keyboard.press('Escape')
 
     // Relaunch app and verify setting persisted
-    await plexo.relaunch()
-    const pageAfter = plexo.page
+    await finchfetch.relaunch()
+    const pageAfter = finchfetch.page
     await pageAfter.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialogAfter = pageAfter.getByRole('dialog', { name: 'Settings' })
     const sectionAfter = dialogAfter.locator('section', { hasText: 'Default download folder' })
-    await expect(sectionAfter.getByText(await shown(plexo, customDir))).toBeVisible()
+    await expect(sectionAfter.getByText(await shown(finchfetch, customDir))).toBeVisible()
     await dialogAfter.getByRole('button', { name: 'Cancel' }).click()
   })
 
   test('one-off folder changes in New Download do not overwrite pinned default', async ({
-    plexo,
+    finchfetch,
     dirs,
     serve
   }) => {
@@ -85,48 +91,51 @@ test.describe('pinned default download location & settings preferences', () => {
     await mkdir(pinnedDir, { recursive: true })
     await mkdir(oneOffDir, { recursive: true })
 
-    await plexo.api.updateSettings({ defaultDestinationDir: pinnedDir })
-    await plexo.relaunch()
-    await stubNativeUi(plexo, oneOffDir)
+    await finchfetch.api.updateSettings({ defaultDestinationDir: pinnedDir })
+    await finchfetch.relaunch()
+    await stubNativeUi(finchfetch, oneOffDir)
 
     const origin = await serve({ size: 1024 })
-    const link = await plexo.newDownload()
+    const link = await finchfetch.newDownload()
     await link.fill(origin.url())
 
-    const newDownloadDialog = plexo.page.getByRole('dialog', { name: 'New download' })
-    await expect(newDownloadDialog.getByText(await shown(plexo, pinnedDir))).toBeVisible()
+    const newDownloadDialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
+    await expect(newDownloadDialog.getByText(await shown(finchfetch, pinnedDir))).toBeVisible()
 
     // Change folder for this one download
     await newDownloadDialog.getByRole('button', { name: 'Change' }).click()
-    await expect(newDownloadDialog.getByText(await shown(plexo, oneOffDir))).toBeVisible()
+    await expect(newDownloadDialog.getByText(await shown(finchfetch, oneOffDir))).toBeVisible()
 
     // Start download
     await newDownloadDialog.getByRole('button', { name: 'Download' }).click()
-    await plexo.waitForHttpStatus('completed')
+    await finchfetch.waitForHttpStatus('completed')
 
     // Navigate back to downloads list
-    await plexo.page.getByRole('button', { name: 'Downloads' }).click()
+    await finchfetch.page.getByRole('button', { name: 'Downloads' }).click()
 
     // Open New download again — it must still default to pinnedDir!
-    await plexo.newDownload()
-    await expect(newDownloadDialog.getByText(await shown(plexo, pinnedDir))).toBeVisible()
-    await plexo.page.keyboard.press('Escape')
+    await finchfetch.newDownload()
+    await expect(newDownloadDialog.getByText(await shown(finchfetch, pinnedDir))).toBeVisible()
+    await finchfetch.page.keyboard.press('Escape')
   })
 
-  test('changing default download directory updates the destination', async ({ plexo, dirs }) => {
+  test('changing default download directory updates the destination', async ({
+    finchfetch,
+    dirs
+  }) => {
     const customDir = join(dirs.dest, 'CustomDir')
     const secondDir = join(dirs.dest, 'SecondDir')
     await mkdir(customDir, { recursive: true })
     await mkdir(secondDir, { recursive: true })
-    await plexo.api.updateSettings({ defaultDestinationDir: customDir })
-    await plexo.relaunch()
-    await stubNativeUi(plexo, secondDir)
+    await finchfetch.api.updateSettings({ defaultDestinationDir: customDir })
+    await finchfetch.relaunch()
+    await stubNativeUi(finchfetch, secondDir)
 
-    const page = plexo.page
+    const page = finchfetch.page
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     const section = dialog.locator('section', { hasText: 'Default download folder' })
-    await expect(section.getByText(await shown(plexo, customDir))).toBeVisible()
+    await expect(section.getByText(await shown(finchfetch, customDir))).toBeVisible()
 
     // Click Change
     await section.getByRole('button', { name: 'Change' }).click()
@@ -138,43 +147,49 @@ test.describe('pinned default download location & settings preferences', () => {
     expect(saved.defaultDestinationDir).toBe(secondDir)
   })
 
-  test('a missing pinned folder falls back safely and can be changed', async ({ plexo, dirs }) => {
+  test('a missing pinned folder falls back safely and can be changed', async ({
+    finchfetch,
+    dirs
+  }) => {
     const missingDir = join(dirs.dest, 'unplugged')
 
-    await plexo.api.updateSettings({
+    await finchfetch.api.updateSettings({
       defaultDestinationDir: missingDir
     })
-    await plexo.relaunch()
+    await finchfetch.relaunch()
 
-    await plexo.newDownload()
-    const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+    await finchfetch.newDownload()
+    const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
     const destinationRow = dialog.getByText('Save to', { exact: true }).locator('..')
     // Main rejects the missing pinned folder before the renderer sees it, so the dialog shows its
     // usable fallback and exposes Change.
     await expect(destinationRow).toBeVisible()
-    await expect(destinationRow).not.toContainText(await shown(plexo, missingDir))
+    await expect(destinationRow).not.toContainText(await shown(finchfetch, missingDir))
     await expect(destinationRow.getByRole('button', { name: 'Change' })).toBeVisible()
-    await plexo.page.keyboard.press('Escape')
+    await finchfetch.page.keyboard.press('Escape')
 
     // Verify Settings also indicates that the pinned folder is missing
-    await plexo.page.getByRole('button', { name: 'Settings', exact: true }).click()
-    const settingsDialog = plexo.page.getByRole('dialog', { name: 'Settings' })
+    await finchfetch.page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const settingsDialog = finchfetch.page.getByRole('dialog', { name: 'Settings' })
     const section = settingsDialog.locator('section', { hasText: 'Default download folder' })
     await expect(section.getByText(/folder missing/i)).toBeVisible()
     await settingsDialog.getByRole('button', { name: 'Cancel' }).click()
   })
 
-  test('pinned default folder can be unpinned with Reset to default', async ({ plexo, dirs }) => {
+  test('pinned default folder can be unpinned with Reset to default', async ({
+    finchfetch,
+    dirs
+  }) => {
     const customDir = join(dirs.dest, 'PinnedToUnpin')
     await mkdir(customDir, { recursive: true })
-    await plexo.api.updateSettings({ defaultDestinationDir: customDir })
-    await plexo.relaunch()
+    await finchfetch.api.updateSettings({ defaultDestinationDir: customDir })
+    await finchfetch.relaunch()
 
-    const page = plexo.page
+    const page = finchfetch.page
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     const section = dialog.locator('section', { hasText: 'Default download folder' })
-    await expect(section.getByText(await shown(plexo, customDir))).toBeVisible()
+    await expect(section.getByText(await shown(finchfetch, customDir))).toBeVisible()
 
     // Click Reset to default
     const resetBtn = section.getByRole('button', { name: 'Reset to default' })
@@ -191,46 +206,46 @@ test.describe('pinned default download location & settings preferences', () => {
     expect(saved.defaultDestinationDir).toBeUndefined()
   })
 
-  test('Settings shows the effective legacy download folder', async ({ plexo, dirs }) => {
+  test('Settings shows the effective legacy download folder', async ({ finchfetch, dirs }) => {
     const legacyDir = join(dirs.dest, 'LegacyDownloads')
     await mkdir(legacyDir, { recursive: true })
-    await plexo.api.updateSettings({ destinationDir: legacyDir })
-    await plexo.relaunch()
+    await finchfetch.api.updateSettings({ destinationDir: legacyDir })
+    await finchfetch.relaunch()
 
-    await plexo.page.getByRole('button', { name: 'Settings', exact: true }).click()
-    const section = plexo.page
+    await finchfetch.page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const section = finchfetch.page
       .getByRole('dialog', { name: 'Settings' })
       .locator('section', { hasText: 'Default download folder' })
-    await expect(section.getByText(await shown(plexo, legacyDir))).toBeVisible()
+    await expect(section.getByText(await shown(finchfetch, legacyDir))).toBeVisible()
     await expect(section.getByText('(system default)')).toBeHidden()
-    await plexo.page.getByRole('button', { name: 'Cancel' }).click()
+    await finchfetch.page.getByRole('button', { name: 'Cancel' }).click()
   })
 
   test('without pinned default, folder changes in New Download update remembered destination', async ({
-    plexo,
+    finchfetch,
     dirs,
     serve
   }) => {
     const rememberedDir = join(dirs.dest, 'RememberedDir')
     await mkdir(rememberedDir, { recursive: true })
-    await stubNativeUi(plexo, rememberedDir)
+    await stubNativeUi(finchfetch, rememberedDir)
 
     const origin = await serve({ size: 1024 })
-    const link = await plexo.newDownload()
+    const link = await finchfetch.newDownload()
     await link.fill(origin.url())
 
-    const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+    const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
     await dialog.getByRole('button', { name: 'Change' }).click()
-    await expect(dialog.getByText(await shown(plexo, rememberedDir))).toBeVisible()
+    await expect(dialog.getByText(await shown(finchfetch, rememberedDir))).toBeVisible()
     await dialog.getByRole('button', { name: 'Download' }).click()
-    await plexo.waitForHttpStatus('completed')
+    await finchfetch.waitForHttpStatus('completed')
 
     // Next new download without a pinned default should remember this directory
-    await plexo.page.getByRole('button', { name: 'Downloads' }).click()
-    await plexo.newDownload()
-    const dialogNext = plexo.page.getByRole('dialog', { name: 'New download' })
-    await expect(dialogNext.getByText(await shown(plexo, rememberedDir))).toBeVisible()
-    await plexo.page.keyboard.press('Escape')
+    await finchfetch.page.getByRole('button', { name: 'Downloads' }).click()
+    await finchfetch.newDownload()
+    const dialogNext = finchfetch.page.getByRole('dialog', { name: 'New download' })
+    await expect(dialogNext.getByText(await shown(finchfetch, rememberedDir))).toBeVisible()
+    await finchfetch.page.keyboard.press('Escape')
 
     // Verify settings updated on disk
     const saved = JSON.parse(await readFile(join(dirs.userData, 'app-settings.json'), 'utf8'))
@@ -239,7 +254,7 @@ test.describe('pinned default download location & settings preferences', () => {
   })
 
   test('resumed download continues saving to its original destination directory', async ({
-    plexo,
+    finchfetch,
     dirs,
     serve
   }) => {
@@ -248,31 +263,31 @@ test.describe('pinned default download location & settings preferences', () => {
     await mkdir(originalDir, { recursive: true })
     await mkdir(newDefaultDir, { recursive: true })
 
-    await stubNativeUi(plexo, originalDir)
+    await stubNativeUi(finchfetch, originalDir)
     const origin = await serve({ size: 100 * 1024, bytesPerSecond: 20 * 1024 })
-    const link = await plexo.newDownload()
+    const link = await finchfetch.newDownload()
     await link.fill(origin.url())
 
-    const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+    const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
     await dialog.getByRole('button', { name: 'Change' }).click()
-    await expect(dialog.getByText(await shown(plexo, originalDir))).toBeVisible()
+    await expect(dialog.getByText(await shown(finchfetch, originalDir))).toBeVisible()
     await dialog.getByRole('button', { name: 'Download' }).click()
 
     // Wait for the download to start and pause it
-    const pauseBtn = plexo.page.getByRole('button', { name: 'Pause', exact: true })
+    const pauseBtn = finchfetch.page.getByRole('button', { name: 'Pause', exact: true })
     await expect(pauseBtn).toBeVisible()
     await pauseBtn.click()
-    await plexo.waitForHttpStatus('paused')
+    await finchfetch.waitForHttpStatus('paused')
 
     // Change default destination directory in Settings
-    await plexo.api.updateSettings({ defaultDestinationDir: newDefaultDir })
-    await plexo.relaunch()
+    await finchfetch.api.updateSettings({ defaultDestinationDir: newDefaultDir })
+    await finchfetch.relaunch()
 
     // Resume the download
-    const resumeBtn = plexo.page.getByRole('button', { name: 'Resume test.bin' })
+    const resumeBtn = finchfetch.page.getByRole('button', { name: 'Resume test.bin' })
     await expect(resumeBtn).toBeVisible()
     await resumeBtn.click()
-    await plexo.waitForHttpStatus('completed')
+    await finchfetch.waitForHttpStatus('completed')
 
     // Verify completed file exists in originalDir, not newDefaultDir
     const originalFiles = await readdir(originalDir)
@@ -281,17 +296,17 @@ test.describe('pinned default download location & settings preferences', () => {
     expect(newDefaultFiles.length).toBe(0)
 
     // And verify subsequent new download defaults to newDefaultDir
-    await plexo.newDownload()
-    const newDialog = plexo.page.getByRole('dialog', { name: 'New download' })
-    await expect(newDialog.getByText(await shown(plexo, newDefaultDir))).toBeVisible()
-    await plexo.page.keyboard.press('Escape')
+    await finchfetch.newDownload()
+    const newDialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
+    await expect(newDialog.getByText(await shown(finchfetch, newDefaultDir))).toBeVisible()
+    await finchfetch.page.keyboard.press('Escape')
   })
 
   test('Telegram connections per download defaults to 8, saves 12 and survives a relaunch', async ({
-    plexo,
+    finchfetch,
     dirs
   }) => {
-    const page = plexo.page
+    const page = finchfetch.page
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     const group = dialog.getByRole('group', { name: 'Telegram connections per download' })
@@ -305,9 +320,9 @@ test.describe('pinned default download location & settings preferences', () => {
     const saved = JSON.parse(await readFile(join(dirs.userData, 'app-settings.json'), 'utf8'))
     expect(saved.telegramReaderCount).toBe(12)
 
-    await plexo.relaunch()
-    await plexo.page.getByRole('button', { name: 'Settings', exact: true }).click()
-    const dialogAfter = plexo.page.getByRole('dialog', { name: 'Settings' })
+    await finchfetch.relaunch()
+    await finchfetch.page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const dialogAfter = finchfetch.page.getByRole('dialog', { name: 'Settings' })
     await expect(
       dialogAfter
         .getByRole('group', { name: 'Telegram connections per download' })
@@ -316,7 +331,7 @@ test.describe('pinned default download location & settings preferences', () => {
     await dialogAfter.getByRole('button', { name: 'Cancel' }).click()
 
     // A count that isn't 4, 8, 12 or 16 is dropped on save, back to the default.
-    await plexo.api.updateSettings({ telegramReaderCount: 99 as never })
+    await finchfetch.api.updateSettings({ telegramReaderCount: 99 as never })
     const afterBad = JSON.parse(await readFile(join(dirs.userData, 'app-settings.json'), 'utf8'))
     expect(afterBad.telegramReaderCount).toBeUndefined()
   })

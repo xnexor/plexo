@@ -5,7 +5,7 @@
  * signInUserWithQrCode and, with no password callback supplied, rethrows a plain
  * Error("Account has 2FA enabled.") with no errorMessage — matching only the RPC code
  * left QR + 2FA stuck on that red error instead of moving to the password step
- * (babak.14).
+ * (an earlier build).
  */
 export function isPasswordNeededError(error: unknown): boolean {
   const { errorMessage, message } =

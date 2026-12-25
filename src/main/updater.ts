@@ -2,11 +2,9 @@ import { app, Menu, type BrowserWindow } from 'electron'
 import type { UpdateState } from '../shared/types'
 
 /**
- * Plexo Babak (personal fork): automatic updates are removed, not merely switched
- * off. Upstream checked the original author's GitHub Releases at launch and every
- * four hours even with "Update automatically" off; this build never checks, never
- * downloads an update and carries no electron-updater. New versions are built and
- * installed by hand from the personal fork.
+ * FinchFetch has no automatic updater: it never checks for, downloads or
+ * installs an update by itself. New versions are installed by hand from a
+ * release the user chooses.
  */
 const state: UpdateState = { status: 'idle', autoUpdate: false }
 

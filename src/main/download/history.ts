@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import type { FinishedDownload, TelegramDownloadedEntry } from '../../shared/types'
 import { readJson, updateJson } from '../jsonFile'
+import { stagingBaseName } from './staging'
 
 // Finished downloads, newest first: what the window lists under Finished. A download moves here
 // once it completes, leaving its work units behind (tens of thousands of them for a large file,
@@ -10,6 +11,32 @@ import { readJson, updateJson } from '../jsonFile'
 
 // ponytail: a fixed cap, oldest dropped; a setting if anyone wants more than this kept.
 const MAX_ENTRIES = 500
+
+/**
+ * A short-lived seed cache, per destination folder. Queueing a whole Saved
+ * Messages backlog starts downloads one after another, and every start seeds
+ * first; without this each start would re-stat the destination folder and
+ * rewrite the ledger. Any new history or ledger record invalidates it, so a
+ * file that finishes mid-batch is never offered again from a stale seed.
+ */
+const SEED_CACHE_MS = 60_000
+const seedCache = new Map<
+  string,
+  { at: number; folderStamp: string; entries: TelegramDownloadedEntry[] }
+>()
+
+/** Identity of the destination folder itself. Moving the whole folder away and
+ * recreating an empty one at the same path — or adding/removing a file in it —
+ * changes this, so a cached seed never describes a folder that is no longer
+ * there. */
+async function folderStamp(destinationDir: string): Promise<string> {
+  const info = await stat(destinationDir).catch(() => null)
+  return info ? `${info.ino}:${info.mtimeMs}:${info.size}` : 'missing'
+}
+
+function invalidateSeedCache(): void {
+  seedCache.clear()
+}
 
 function historyPath(): string {
   return join(app.getPath('userData'), 'history.json')
@@ -75,16 +102,18 @@ export async function findInHistory(id: string): Promise<FinishedDownload | unde
 export function addToHistory(entry: FinishedDownload): Promise<void> {
   const { missing: omitted, ...kept } = entry
   void omitted
+  invalidateSeedCache()
   return updateJson(historyPath(), (current) =>
     [kept, ...entriesOf(current).filter((other) => other.id !== entry.id)].slice(0, MAX_ENTRIES)
-  )
+  ).finally(invalidateSeedCache)
 }
 
 /** Forgets the entries with these ids; none given, every one. The files themselves stay. */
 export function removeFromHistory(ids?: string[]): Promise<void> {
+  invalidateSeedCache()
   return updateJson(historyPath(), (current) =>
     ids ? entriesOf(current).filter((entry) => !ids.includes(entry.id)) : []
-  )
+  ).finally(invalidateSeedCache)
 }
 
 /** One Telegram download that finished, kept for duplicate detection alone. History is
@@ -95,7 +124,7 @@ export function removeFromHistory(ids?: string[]): Promise<void> {
  * This ledger is the app's own permanent notebook, in userData beside history and
  * settings — never in the destination folder. It is not capped, survives clearing the
  * finished list, and a record is never forgotten: deleting the file, moving it or the
- * whole download folder to another disk, emptying the destination, or pointing Plexo
+ * whole download folder to another disk, emptying the destination, or pointing FinchFetch
  * at a new empty folder changes nothing here. Seeding only adds records. The one way
  * to download a recorded file again is the user's explicit choice ("Show downloaded"
  * in Saved Messages, ticking that row), which starts it with `allowRedownload`. */
@@ -107,8 +136,8 @@ export interface TelegramLedgerEntry {
   bytesDownloaded: number
   destinationPath: string
   completedAt: number
-  /** A `.plexo` staging file, written by babak.21 seeding. An unfinished download is
-   * not a download: such a record is honoured only while its `.plexo` file is still
+  /** A staging file (`.finchfetch`, or `.plexo` from before the rename), written by an earlier build seeding. An unfinished download is
+   * not a download: such a record is honoured only while its staging file is still
    * in the destination, and seeding no longer writes new ones (it reports them to
    * the Saved list transiently instead). Kept in the file, never deleted, so a
    * migration loses nothing. */
@@ -160,6 +189,7 @@ async function preserveCorruptLedger(): Promise<void> {
 }
 
 export async function addToTelegramLedger(entry: TelegramLedgerEntry): Promise<void> {
+  invalidateSeedCache()
   await preserveCorruptLedger()
   return updateJson(ledgerPath(), (current) => {
     // Malformed entries are kept as they are: a record this version cannot read is
@@ -174,17 +204,17 @@ export async function addToTelegramLedger(entry: TelegramLedgerEntry): Promise<v
     if (same >= 0) kept[same] = entry
     else kept.unshift(entry)
     return kept
-  })
+  }).finally(invalidateSeedCache)
 }
 
 /** Seeds the permanent ledger from what is already known — every finished Telegram
  * download in history, whether or not its file is still there, and every completed
  * file sitting in the destination folder — then returns every permanent record, for
  * the Saved Messages list to hide and the manager to refuse. This is what recognises
- * downloads from before the ledger existed (babak.20 only wrote it when a download
+ * downloads from before the ledger existed (an earlier build only wrote it when a download
  * finished, so an upgraded install with a full destination folder had no ledger at
  * all and the list offered the old batches as new again, even though the manager
- * refused them at start), and it migrates a babak.21 ledger, history and folder
+ * refused them at start), and it migrates an earlier build ledger, history and folder
  * records without losing any of them.
  *
  * Seeding only reads the user's files and only adds records: nothing is moved or
@@ -192,8 +222,7 @@ export async function addToTelegramLedger(entry: TelegramLedgerEntry): Promise<v
  * is gone, and running it again merges into the same entries instead of duplicating
  * them. A destination file is recognised by name and size (a photo by its
  * message-derived name, a `name (1)` copy as the file it duplicates); same name with
- * a different known size is a different file and stays downloadable. A `.plexo`
- * staging file is not a download, so it is reported transiently — it hides its name
+ * a different known size is a different file and stays downloadable. A staging file is not a download, so it is reported transiently — it hides its name
  * at any size while it sits in the destination, and is never written into the
  * permanent ledger. The ledger file is written even when there is nothing to seed,
  * so opening Saved Messages always leaves it in userData. */
@@ -201,12 +230,28 @@ const seedInFlight = new Map<string, Promise<TelegramDownloadedEntry[]>>()
 
 /** Concurrent seeds of one folder (a batch starting at once, each start seeding
  * first) share a single scan instead of stat-ing the whole folder per download. */
-export function seedTelegramLedger(destinationDir: string): Promise<TelegramDownloadedEntry[]> {
+export async function seedTelegramLedger(
+  destinationDir: string
+): Promise<TelegramDownloadedEntry[]> {
+  const stamp = await folderStamp(destinationDir)
+  const cached = seedCache.get(destinationDir)
+  if (cached && cached.folderStamp === stamp && Date.now() - cached.at < SEED_CACHE_MS) {
+    return cached.entries
+  }
   const running = seedInFlight.get(destinationDir)
   if (running) return running
-  const seeding = seedTelegramLedgerOnce(destinationDir).finally(() => {
-    if (seedInFlight.get(destinationDir) === seeding) seedInFlight.delete(destinationDir)
-  })
+  const seeding = seedTelegramLedgerOnce(destinationDir)
+    .then(async (entries) => {
+      seedCache.set(destinationDir, {
+        at: Date.now(),
+        folderStamp: await folderStamp(destinationDir),
+        entries
+      })
+      return entries
+    })
+    .finally(() => {
+      if (seedInFlight.get(destinationDir) === seeding) seedInFlight.delete(destinationDir)
+    })
   seedInFlight.set(destinationDir, seeding)
   return seeding
 }
@@ -240,10 +285,11 @@ async function seedTelegramLedgerOnce(destinationDir: string): Promise<TelegramD
       const destinationPath = join(destinationDir, name)
       const present = await stat(destinationPath).catch(() => null)
       if (!present?.isFile()) return undefined
-      if (name.toLowerCase().endsWith('.plexo')) {
+      const stagingBase = stagingBaseName(name)
+      if (stagingBase !== null) {
         unfinished.push({
           url: `telegram://destination/${encodeURIComponent(destinationPath)}`,
-          fileName: name.slice(0, -'.plexo'.length),
+          fileName: stagingBase,
           totalBytes: present.size,
           bytesDownloaded: present.size,
           destinationPath,
@@ -299,8 +345,8 @@ async function seedTelegramLedgerOnce(destinationDir: string): Promise<TelegramD
   })
 
   // Every permanent record is reported, wherever its file is now. Unfinished
-  // records — transient ones from this scan, and any babak.21 wrote into the file —
-  // are reported only while their `.plexo` file is still in place.
+  // records — transient ones from this scan, and any an earlier build wrote into the file —
+  // are reported only while their staging file is still in place.
   const reported: TelegramLedgerEntry[] = []
   for (const entry of merged) {
     if (!entry.unfinished) {

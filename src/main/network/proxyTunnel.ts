@@ -11,7 +11,7 @@ const abortError = (): DOMException => new DOMException('Aborted', 'AbortError')
  * `host:port` as an HTTP authority (CONNECT target, Host header). An IPv6 literal must be
  * bracketed — unbracketed, a proxy parses the address's own colons as the port separator
  * and rejects the request (seen live: sing-box "invalid port ... after host" for Telegram
- * DC IPv6 addresses, babak.14). Already-bracketed hosts pass through unchanged.
+ * DC IPv6 addresses, an earlier build). Already-bracketed hosts pass through unchanged.
  */
 export function proxyAuthority(host: string, port: number): string {
   const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
@@ -305,7 +305,7 @@ async function connectHttpTunnel(
     const credentials = Buffer.from(`${proxy.username}:${proxy.password ?? ''}`).toString('base64')
     connectRequest += `Proxy-Authorization: Basic ${credentials}\r\n`
   }
-  connectRequest += `User-Agent: Plexo/1.0\r\nProxy-Connection: Keep-Alive\r\n\r\n`
+  connectRequest += `User-Agent: FinchFetch/1.0\r\nProxy-Connection: Keep-Alive\r\n\r\n`
 
   proxySocket.write(connectRequest)
 

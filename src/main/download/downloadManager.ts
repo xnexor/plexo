@@ -66,7 +66,6 @@ import {
   addToHistory,
   addToTelegramLedger,
   findInHistory,
-  listHistory,
   listTelegramLedger,
   removeFromHistory,
   seedTelegramLedger
@@ -78,6 +77,7 @@ import { DownloadFile } from './downloadFile'
 import { compareSamples, HttpTransfer, pickedStreams, splittable } from './httpTransfer'
 import { normalizeEtag } from './fileVersion'
 import { ensureDirectory, pathExists, reserveDestinationPath } from './paths'
+import { isStagingName, STAGING_SUFFIX, stagingBaseName } from './staging'
 import { planBlocks, planDownload, planPieces } from './plan'
 import {
   restoreBlocks,
@@ -414,8 +414,8 @@ function isCurrentManifest(value: unknown, id: string): value is PersistedDownlo
 
 /**
  * Where a saved download that can't be restored kept its partial data beside its destination:
- * only what is unmistakably Plexo's, so that a damaged manifest can never point it at a real file.
- * - A `<name>.plexo` staging file, or a torrent's `<name>.plexo/` staging folder.
+ * only what is unmistakably a staging path, so that a damaged manifest can never point it at a real file.
+ * - A `<name>.finchfetch` staging file (or its pre-rename `.plexo` form), or a torrent's staging folder.
  * - rc.1–rc.9 (manifest version 2) claimed the final name itself as an empty file, until the
  *   download's parts were joined into it: taken while it is still empty and the download
  *   unfinished, never once it holds anything.
@@ -429,8 +429,8 @@ async function partialLeftovers(persisted: unknown): Promise<string[]> {
   const leftovers: string[] = []
   const partial = manifest?.partialPath
   if (typeof partial === 'string' && isAbsolute(partial)) {
-    if (partial.endsWith('.plexo')) leftovers.push(partial)
-    else if (dirname(partial).endsWith('.plexo')) leftovers.push(dirname(partial))
+    if (isStagingName(basename(partial))) leftovers.push(partial)
+    else if (isStagingName(basename(dirname(partial)))) leftovers.push(dirname(partial))
   }
   const placeholder = manifest?.state?.destinationPath
   if (
@@ -469,8 +469,8 @@ async function ensureDiskSpace(destinationDir: string, requiredBytes: number): P
 
 /** Shows a finished file in its folder, selected, from a notification click. On Windows
  * Explorer is asked directly with /select: shell.showItemInFolder from the background
- * (Plexo minimised, the usual state when a toast is clicked) opens the folder but drops
- * the selection, while the same call from the Finished menu, Plexo in the foreground,
+ * (FinchFetch minimised, the usual state when a toast is clicked) opens the folder but drops
+ * the selection, while the same call from the Finished menu, FinchFetch in the foreground,
  * selects the file. Elsewhere the shell call is the way. A spawn failure rejects, so
  * the notifier falls back to opening the folder and saying the file couldn't be shown;
  * Explorer's exit code is not a failure signal (it is often 1 on success), so only the
@@ -514,7 +514,7 @@ export class DownloadManager {
   /** Each network's addresses as last seen, by id: what tells a network that has changed. */
   private seenAddresses = new Map<string, string[]>()
   private networkPreferences: NetworkPreferences = {}
-  /** The one route (babak.9): every Telegram/HTTP/NZB connection takes this proxy,
+  /** The one route (an earlier build): every Telegram/HTTP/NZB connection takes this proxy,
    * or goes direct when it's off. Per-network proxies are ignored. */
   private proxy: ProxyConfig = defaultProxy()
   /** Telegram connections per download, as picked in Settings. */
@@ -525,7 +525,7 @@ export class DownloadManager {
   private downloadsAtOnce = DOWNLOADS_AT_ONCE.default
   /** The Usenet switch, as last saved: while it's off, queued NZBs wait rather than start. */
   private usenetOn = true
-  /** Download notifications (babak.13): off unless Settings turns them on. */
+  /** Download notifications (an earlier build): off unless Settings turns them on. */
   private downloadNotifications = false
   /** Speed and data limits, for every download together. */
   readonly limits = new Limits(() => this.limitsChanged())
@@ -545,7 +545,7 @@ export class DownloadManager {
         window.focus()
       }
     },
-    reportError: (error) => console.error('[plexo] notification', error)
+    reportError: (error) => console.error('[finchfetch] notification', error)
   })
 
   constructor(
@@ -663,7 +663,7 @@ export class DownloadManager {
         const carrier = runtime.state.networks.find((network) => network.enabled)
         if (!applyNetworkSelection(runtime.state.networks, this.networkPreferences)) continue
         changed.push(runtime)
-        // The proxy is the route (babak.11): turning every network off in Settings
+        // The proxy is the route (an earlier build): turning every network off in Settings
         // must not pause a Telegram/HTTP/NZB download. Its carrier stays on as the
         // label/limits network, labelled Proxy; torrents and direct mode keep the
         // old rule below.
@@ -740,7 +740,7 @@ export class DownloadManager {
     this.scheduleTimer = setTimeout(
       () => {
         void this.refreshSchedule()
-          .catch((error) => console.error('[plexo] schedule', error))
+          .catch((error) => console.error('[finchfetch] schedule', error))
           .finally(() => this.armScheduleTimer())
       },
       boundary ? Math.max(1, Math.min(1000, boundary - now)) : 1000
@@ -1348,7 +1348,7 @@ export class DownloadManager {
   /**
    * Clears a saved download that can't be restored, rather than keep it forever: its folder here
    * (manifest, a saved .torrent, an old version's parts/ folder), and its partial data beside the
-   * destination when that is unmistakably Plexo's (see partialLeftovers).
+   * destination when that is unmistakably FinchFetch's (see partialLeftovers).
    */
   private async discardUnrestorable(id: string, persisted: unknown): Promise<void> {
     for (const path of await partialLeftovers(persisted)) {
@@ -1448,14 +1448,21 @@ export class DownloadManager {
 
     if (requestPayload.allowRedownload) return
 
-    const [history, ledger] = await Promise.all([
-      listHistory(),
-      // Seed first, so history and destination records migrate into the permanent
-      // ledger even when Saved Messages was never opened. If seeding itself fails,
-      // the records already in the ledger still refuse their duplicates.
-      seedTelegramLedger(requestPayload.destinationDir).catch(() => listTelegramLedger())
-    ])
-    for (const entry of [...history.filter((other) => other.kind === 'telegram'), ...ledger]) {
+    // Seed first, so history and destination records migrate into the permanent
+    // ledger even when Saved Messages was never opened. The seed result already
+    // carries every history record and every file in the destination folder, so
+    // queueing a whole backlog does not re-read history or re-scan the folder
+    // per download (seeding itself is cached briefly; see history.ts). If
+    // seeding itself fails, the records already in the ledger still refuse
+    // their duplicates, and the destination folder is checked directly below.
+    let seeded: Awaited<ReturnType<typeof seedTelegramLedger>> | null = null
+    try {
+      seeded = await seedTelegramLedger(requestPayload.destinationDir)
+    } catch {
+      seeded = null
+    }
+    const ledger = seeded ?? (await listTelegramLedger())
+    for (const entry of ledger) {
       if (!telegramIdentityKeys(entry).some((key) => keySet.has(key))) continue
       throw already(
         'was already downloaded and is recorded in the download ledger; ' +
@@ -1464,6 +1471,24 @@ export class DownloadManager {
     }
 
     const names = new Set([info.fileName, requestPayload.suggestedFileName])
+    if (seeded) {
+      for (const entry of seeded) {
+        if (dirname(entry.destinationPath) !== requestPayload.destinationDir) continue
+        const candidate = basename(entry.destinationPath)
+        if (entry.unfinished) {
+          if (names.has(entry.fileName)) {
+            throw already('already has an unfinished download in the destination folder')
+          }
+          continue
+        }
+        const canonical = candidate.replace(/ \(\d+\)(\.[^.]+)?$/, '$1')
+        if (!names.has(candidate) && !names.has(canonical)) continue
+        if (entry.totalBytes === 0) continue
+        if (info.totalBytes > 0 && entry.totalBytes !== info.totalBytes) continue
+        throw already(`is already in the destination folder as ${candidate}`)
+      }
+      return
+    }
     const present = await readdir(requestPayload.destinationDir).catch(() => [] as string[])
     for (const name of names) {
       const ext = extname(name)
@@ -1472,7 +1497,7 @@ export class DownloadManager {
         `^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\(\\d+\\))?${ext.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
       )
       for (const candidate of present) {
-        if (candidate === `${name}.plexo`) {
+        if (stagingBaseName(candidate) === name) {
           throw already('already has an unfinished download in the destination folder')
         }
         if (!pattern.test(candidate)) continue
@@ -1627,7 +1652,7 @@ export class DownloadManager {
       runtime = this.newTelegramRuntime(
         state,
         requestPayload,
-        new DownloadFile(`${destinationPath}.plexo`),
+        new DownloadFile(`${destinationPath}${STAGING_SUFFIX}`),
         blocks
       )
     } else if (requestPayload.kind === 'nzb') {
@@ -1684,7 +1709,7 @@ export class DownloadManager {
       runtime = this.newHttpRuntime(
         state,
         requestPayload,
-        new DownloadFile(`${destinationPath}.plexo`),
+        new DownloadFile(`${destinationPath}${STAGING_SUFFIX}`),
         blocks
       )
     }
@@ -1908,7 +1933,7 @@ export class DownloadManager {
         },
         (error: unknown) => {
           // The link turned away stays, and fails the download as it would have.
-          console.warn('[plexo] link refresh', error)
+          console.warn('[finchfetch] link refresh', error)
           return false
         }
       )
@@ -1951,7 +1976,7 @@ export class DownloadManager {
         )
       }
       if (verdict === 'unknown') {
-        throw new Error('Plexo couldn’t check that link against what’s downloaded. Try again.')
+        throw new Error('FinchFetch couldn’t check that link against what’s downloaded. Try again.')
       }
     }
     if (!current()) throw new Error('The download changed while its new link was checked.')
@@ -2213,7 +2238,7 @@ export class DownloadManager {
     }
     network.enabled = enabled
     if (!enabled) runtime.lastSwitchedOff = network.id
-    // Proxy-routed (babak.11): the network is only the label/limits carrier, so
+    // Proxy-routed (an earlier build): the network is only the label/limits carrier, so
     // switching the last one off doesn't pause — reconcile keeps a carrier on.
     if (wasLast && status === 'downloading' && needsEnabledNetwork(runtime.kind, this.proxy)) {
       runtime.pausedForNoNetwork = true
@@ -2275,7 +2300,7 @@ export class DownloadManager {
     for (const runtime of this.runtimes.values()) {
       if (runtime.kind !== 'nzb') continue
       void this.pause(runtime.state.id, true).catch((error) =>
-        console.error('[plexo] Usenet switched off', error)
+        console.error('[finchfetch] Usenet switched off', error)
       )
     }
   }
@@ -2285,7 +2310,7 @@ export class DownloadManager {
    * crawling connection) spans the sleep. All of it starts over. */
   systemResumed(): void {
     void this.refreshSchedule().catch((error) =>
-      console.error('[plexo] schedule after wake', error)
+      console.error('[finchfetch] schedule after wake', error)
     )
     const now = Date.now()
     for (const runtime of this.runtimes.values()) {
@@ -2561,7 +2586,7 @@ export class DownloadManager {
     this.historyChanged()
   }
 
-  /** Shows a download's file in its folder (while it's downloading, its `.plexo` staging file):
+  /** Shows a download's file in its folder (while it's downloading, its `.finchfetch` staging file):
    * by the download's own path, never one the window
    * names, and only once it's checked to be there — the window's view of that can be old (the
    * file moved or deleted since). When it isn't, the window is told to look again, and the
@@ -2570,7 +2595,7 @@ export class DownloadManager {
     const runtime = this.runtimes.get(id)
     const download = runtime?.state ?? (await findInHistory(id))
     // Until it's published, what's on disk is its staging file (an HTTP download's
-    // `<name>.plexo`), not the path it will end up at.
+    // `<name>.finchfetch`), not the path it will end up at.
     const unfinished = runtime && runtime.state.status !== 'completed'
     for (const path of [unfinished ? runtime.file.path : undefined, download?.destinationPath]) {
       if (path && (await pathExists(path).catch(() => false))) {
@@ -2601,7 +2626,7 @@ export class DownloadManager {
     await Promise.all(
       [...this.runtimes.values()].map(async (runtime) => {
         if (runtime.kind === 'nzb' && runtime.postProcessing) {
-          // The tool goes with Plexo; what it was doing runs again on Resume (see restore).
+          // The tool goes with FinchFetch; what it was doing runs again on Resume (see restore).
           runtime.postProcessing.abort()
           await runtime.runPromise
           await this.persistNow(runtime)
@@ -2859,7 +2884,7 @@ export class DownloadManager {
   /** One route only: of a download's networks the first enabled stays, the rest switch
    * off (their delivered bytes stay credited). With none enabled — an old selection
    * whose TUN card is gone — the first network takes the route, so a queued download
-   * from babak.8 resumes over the proxy instead of waiting for a network that left.
+   * from an earlier build resumes over the proxy instead of waiting for a network that left.
    * Torrents keep their networks: the proxy doesn't carry them. */
   private normalizeSingleRoute(runtime: DownloadRuntime): void {
     // Direct mode keeps the old network selection as it was; the single route is
@@ -2950,7 +2975,7 @@ export class DownloadManager {
     if (state.status !== 'downloading' || runtime.stop.signal.aborted) return
     if (!this.scheduleAllowsDownloads()) {
       void this.pause(state.id, true).catch((error) =>
-        console.error('[plexo] schedule cutoff', error)
+        console.error('[finchfetch] schedule cutoff', error)
       )
       return
     }

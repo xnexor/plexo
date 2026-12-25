@@ -1,12 +1,10 @@
-name: Windows build (Plexo Babak)
+name: Windows build
 
-# Personal fork: builds the Windows installer on a GitHub Windows runner and
-# leaves it as a workflow artifact. Nothing is published and the app itself
-# never checks for updates.
+# Builds the Windows installer on a GitHub Windows runner and leaves it as a
+# workflow artifact. Nothing is published; run it by hand when a Windows
+# installer is needed outside a release.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -37,7 +35,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: plexo-babak-windows
+          name: finchfetch-windows
           path: |
             dist/*.exe
             dist/*.blockmap

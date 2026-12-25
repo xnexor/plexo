@@ -26,9 +26,9 @@ import type { NzbSegment } from './nzbFile'
 import { USENET_OFF, type UsenetServerConfig } from './usenetServer'
 import { decodeYenc, YencError } from './yenc'
 
-// Set PLEXO_DEBUG=1 to log every article's outcome.
-const debug: (...args: unknown[]) => void = process.env['PLEXO_DEBUG']
-  ? (...args) => console.debug('[plexo nzb]', ...args)
+// Set FINCHFETCH_DEBUG=1 to log every article's outcome.
+const debug: (...args: unknown[]) => void = process.env['FINCHFETCH_DEBUG']
+  ? (...args) => console.debug('[finchfetch nzb]', ...args)
   : () => {}
 
 const RETRY_BASE_DELAY_MS = testKnobs.retryBaseDelayMs
@@ -92,7 +92,7 @@ interface Connection {
  * An article counts once it is decoded, checked (CRC-32) and written. One the server doesn't have,
  * or keeps sending damaged, goes to the backup server when one is set up: it has its own
  * connections, opened only once there's an article for it. One neither server has is marked
- * missing and the download carries on: a par2 repair restores it, which Plexo leaves to the
+ * missing and the download carries on: a par2 repair restores it, which FinchFetch leaves to the
  * user's tools.
  */
 export class NzbTransfer implements Transfer {
@@ -138,7 +138,7 @@ export class NzbTransfer implements Transfer {
         (server) => {
           if (this.runtime.stop.signal.aborted) return
           if (!server) {
-            this.host.failDownload('Set up a news server in Plexo to download from Usenet.')
+            this.host.failDownload('Set up a news server in FinchFetch to download from Usenet.')
             return
           }
           if (!server.enabled) {
@@ -789,7 +789,7 @@ export class NzbTransfer implements Transfer {
     const unreachable = this.backupUnreachable()
     if (unreachable) {
       if (!this.runtime.state.backupError) reportFailure('network', error)
-      this.runtime.state.backupError = `The backup server can’t be reached. Plexo keeps trying. (${message(error)})`
+      this.runtime.state.backupError = `The backup server can’t be reached. FinchFetch keeps trying. (${message(error)})`
       // Down to one connection.
       this.host.reconcile()
     }

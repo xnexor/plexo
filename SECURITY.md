@@ -1,39 +1,39 @@
 # Security policy
 
-## Reporting a vulnerability
-
-Please don't open a public issue for a security problem. Report it privately through GitHub instead: open the [Security tab](https://github.com/anmolkapil/plexo/security) and click **Report a vulnerability**. Only the maintainer can see the report.
-
-A useful report includes:
-
-- what an attacker can do, and what they need first (a crafted link or file, a malicious website, code already running on the computer)
-- the steps or a small test that shows it, and the Plexo version and operating system
-- a suggested fix, if you have one
-
-## What to expect
-
-Plexo is maintained by one person, so these are aims rather than promises:
-
-- a reply within a week
-- an assessment, and a planned fix or an explanation, within a few weeks
-- a new release once it's fixed, which reaches users through automatic updates
-
-The advisory is published once the fix has been released, with credit to you unless you'd rather stay anonymous. Please keep the details private until then.
-
 ## Supported versions
 
-Only the latest release gets security fixes. Plexo updates itself, so most people are already on it.
+Only the latest FinchFetch release receives security fixes.
 
-## Scope
+## Reporting a vulnerability
 
-In scope:
+Please report vulnerabilities **privately**, not in a public issue. Use the
+repository's private vulnerability reporting (Security tab → Report a
+vulnerability) if it is enabled; otherwise contact the maintainers through
+the repository without including exploit details in public.
 
-- the Plexo app for macOS, Windows, and Linux, including its download, torrent, and update code
-- the browser extension in `extension/`
-- the release workflows and build setup in this repository
+Please include the FinchFetch version, your OS, and steps to reproduce.
+Do not include real credentials, Telegram session data, `api_hash` values,
+proxy passwords or personal files in a report.
 
-Out of scope:
+## Scope notes
 
-- the getplexo.app landing page, unless the problem affects people downloading Plexo
-- problems in a dependency that Plexo doesn't expose (please report those upstream)
-- a malicious server sending the wrong content for a link you chose to download, unless Plexo makes it worse (for example, by writing outside the folder you picked)
+- **Telegram session:** signing in grants full account access. The session is
+  stored locally, sealed with the OS keychain where available. Treat the
+  app-data folder as sensitive.
+- **Your Telegram `api_id`/`api_hash`** are your own credentials from
+  my.telegram.org. FinchFetch ships none and never sends yours anywhere but
+  Telegram.
+- **Browser extension bridge:** the extension talks to FinchFetch on
+  `127.0.0.1` only. Captured downloads include the cookies/headers the site
+  needs; that data stays on your computer.
+- **Proxy:** when enabled, Telegram and HTTP traffic uses your proxy. A proxy
+  you do not trust can see that traffic's destinations.
+- **Downloads themselves** can be malicious. FinchFetch does not scan
+  downloaded files; use your OS protections before opening executables.
+- **Unsigned builds:** if a release build is not code-signed/notarized, your
+  OS may warn on first launch. Verify published checksums when available and
+  only install builds from a source you trust.
+
+Dependency vulnerabilities with no FinchFetch-specific impact can be reported
+upstream; tell us privately if FinchFetch's use of a dependency makes it
+exploitable here.

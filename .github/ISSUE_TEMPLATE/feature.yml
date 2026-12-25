@@ -1,6 +1,6 @@
 # The labels on the field headings are read by .github/workflows/issue-labels.yml.
 name: Feature request
-description: An idea to make Plexo better.
+description: An idea to make FinchFetch better.
 labels: [enhancement, needs-triage]
 body:
   - type: markdown
@@ -8,10 +8,10 @@ body:
       value: |
         Thanks for the idea! Some ideas already have an issue, please add your 👍 and comments there:
 
-        - Speed up the whole computer or other apps, like Steam or games: [#25](https://github.com/anmolkapil/plexo/issues/25)
-        - Faster uploads: [#58](https://github.com/anmolkapil/plexo/issues/58)
-        - Phone app (Android, iOS): [#66](https://github.com/anmolkapil/plexo/issues/66)
-        - Plexo in your language: [#221](https://github.com/anmolkapil/plexo/issues/221)
+        - Speed up the whole computer or other apps, like Steam or games
+        - Faster uploads
+        - Phone app (Android, iOS)
+        - FinchFetch in your language
 
   - type: textarea
     id: problem
@@ -25,20 +25,21 @@ body:
     id: idea
     attributes:
       label: Your idea
-      description: How could Plexo help? Examples from other apps are welcome.
+      description: How could FinchFetch help? Examples from other apps are welcome.
     validations:
       required: true
 
   - type: dropdown
     id: area
     attributes:
-      label: Which part of Plexo is this about?
+      label: Which part of FinchFetch is this about?
       options:
         - Using several networks together
         - Downloading files (links, speed, resume)
         - Torrents and magnet links
         - NZB / Usenet
         - Browser extension
+        - Telegram Saved Messages
         - Installing and updating
         - The app's screens and settings
         - A new kind of download (FTP, video sites, …)

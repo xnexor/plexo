@@ -1,15 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { makeDirs, PlexoApp } from './fixtures'
+import { makeDirs, FinchFetchApp } from './fixtures'
 
-// Plexo Babak: crash reporting is removed. No welcome consent dialog, no Sentry
+// FinchFetch: crash reporting is removed. No welcome consent dialog, no Sentry
 // bridge in the window, and the privacy switch is present but permanently off.
-test('personal build sends no crash reports @smoke', async () => {
+test('FinchFetch sends no crash reports @smoke', async () => {
   const { dirs, dispose } = await makeDirs()
-  const app = new PlexoApp(dirs, {})
+  const app = new FinchFetchApp(dirs, {})
   try {
     await app.launch()
     await expect(app.page.getByRole('dialog')).toHaveCount(0)
-    expect(await app.page.evaluate(() => window.plexo.initialState)).toMatchObject({
+    expect(await app.page.evaluate(() => window.finchFetch.initialState)).toMatchObject({
       v1ErrorReporting: false,
       reportingAvailability: 'unconfigured'
     })
@@ -21,9 +21,9 @@ test('personal build sends no crash reports @smoke', async () => {
     const toggle = settings.getByRole('switch', { name: 'Send crash reports' })
     await expect(toggle).toBeDisabled()
     await expect(toggle).not.toBeChecked()
-    await expect(settings.getByText(/Crash reporting is removed/)).toBeVisible()
+    await expect(settings.getByText(/includes no crash reporting/)).toBeVisible()
     await settings.getByRole('button', { name: 'Updates' }).click()
-    await expect(settings.getByText(/Automatic updates are removed/)).toBeVisible()
+    await expect(settings.getByText(/has no automatic updater/)).toBeVisible()
   } finally {
     if (app.alive) await app.quit()
     await dispose()

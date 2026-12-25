@@ -1,15 +1,4 @@
-import {
-  Coffee,
-  FolderTree,
-  HardDrive,
-  Heart,
-  ListOrdered,
-  MessageCircle,
-  Minimize2,
-  Send,
-  Server,
-  Star
-} from 'lucide-react'
+import { FolderTree, HardDrive, ListOrdered, Minimize2, Send, Server } from 'lucide-react'
 import { useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { Button } from './ui/button'
@@ -23,7 +12,7 @@ function ReportingPreference({
   disabled: boolean
   change: (checked: boolean) => void
 }): React.JSX.Element {
-  const availability = window.plexo.initialState.reportingAvailability
+  const availability = window.finchFetch.initialState.reportingAvailability
   const forcedOff = availability === 'do-not-track'
   return (
     <section className="grid gap-2">
@@ -35,15 +24,15 @@ function ReportingPreference({
         {forcedOff
           ? 'Your DO_NOT_TRACK setting has turned crash reports off.'
           : availability === 'unconfigured'
-            ? 'Crash reporting is removed in this personal build. Nothing is sent anywhere.'
-            : 'If something goes wrong, Plexo can send a short report so it can be fixed. Your links, files and networks always stay private.'}
+            ? 'FinchFetch includes no crash reporting. Nothing is sent anywhere.'
+            : 'If something goes wrong, FinchFetch can send a short report so it can be fixed. Your links, files and networks always stay private.'}
       </p>
     </section>
   )
 }
 
 async function saveChoice(choice: boolean): Promise<void> {
-  await window.plexo.updateSettings({ v1ErrorReporting: choice })
+  await window.finchFetch.updateSettings({ v1ErrorReporting: choice })
   useAppStore.setState({ v1ErrorReporting: choice })
 }
 
@@ -75,55 +64,44 @@ export function PrivacyPage(): React.JSX.Element {
   )
 }
 
-const NEW_IN_1_0 = [
+const FEATURES = [
+  {
+    icon: Send,
+    title: 'Telegram Saved Messages',
+    text: 'See every undownloaded file, then queue them all to download one at a time.'
+  },
+  {
+    icon: ListOrdered,
+    title: 'A permanent download ledger',
+    text: 'Moving or deleting downloaded files never makes FinchFetch fetch them again.'
+  },
   {
     icon: FolderTree,
     title: 'Just the files you want',
-    text: 'Pick one episode from a torrent, not the whole season.'
-  },
-  {
-    icon: Send,
-    title: 'Telegram downloads',
-    text: 'Save videos and files from your Telegram Saved Messages.'
+    text: 'Pick individual files from a torrent instead of the whole folder.'
   },
   {
     icon: Server,
     title: 'Usenet support',
-    text: 'Add an NZB file. Plexo fixes and unzips it for you.'
+    text: 'Add an NZB file and FinchFetch downloads, repairs and unpacks it.'
   },
   {
     icon: Minimize2,
     title: 'Runs in the background',
-    text: 'Close the window and your downloads keep going.'
+    text: 'Close the window and your downloads keep going from the tray.'
   },
   {
     icon: HardDrive,
     title: 'Never run out of space',
-    text: 'Plexo checks you have room before it starts.'
-  },
-  {
-    icon: ListOrdered,
-    title: 'Your queue, your order',
-    text: 'Move downloads up, or start one right now.'
+    text: 'FinchFetch checks you have room before it starts.'
   }
 ]
 
-const SUPPORT_LINKS = [
-  { icon: Star, label: 'Star on GitHub', href: 'https://github.com/anmolkapil/plexo' },
-  { icon: Heart, label: 'Sponsor', href: 'https://github.com/sponsors/anmolkapil' },
-  { icon: Coffee, label: 'Buy me a coffee', href: 'https://ko-fi.com/I5Q128RXSP' },
-  {
-    icon: MessageCircle,
-    label: 'Share ideas',
-    href: 'https://github.com/anmolkapil/plexo/discussions'
-  }
-]
-
-const PAGE_TITLES = ['Welcome to Plexo 1.0', 'Help make Plexo better', 'Thank you ❤️']
+const PAGE_TITLES = ['Welcome to FinchFetch 1.0', 'Private by default']
 const LAST_PAGE = PAGE_TITLES.length - 1
 
 export function WelcomeDialog(): React.JSX.Element {
-  const availability = window.plexo.initialState.reportingAvailability
+  const availability = window.finchFetch.initialState.reportingAvailability
   const [page, setPage] = useState(0)
   const [choice, setChoice] = useState(availability !== 'do-not-track')
   const [saving, setSaving] = useState(false)
@@ -146,9 +124,11 @@ export function WelcomeDialog(): React.JSX.Element {
         <DialogTitle>{PAGE_TITLES[page]}</DialogTitle>
         {page === 0 && (
           <>
-            <DialogDescription>Our biggest update yet. Here’s what’s new.</DialogDescription>
+            <DialogDescription>
+              Downloads, queued calmly and remembered permanently.
+            </DialogDescription>
             <ul className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-              {NEW_IN_1_0.map(({ icon: Icon, title, text }) => (
+              {FEATURES.map(({ icon: Icon, title, text }) => (
                 <li key={title} className="flex items-start gap-3">
                   <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
                     <Icon aria-hidden className="size-4" />
@@ -160,49 +140,15 @@ export function WelcomeDialog(): React.JSX.Element {
                 </li>
               ))}
             </ul>
-            <p className="text-sm text-muted-foreground">
-              We fixed the little things that used to get in your way: 27 bugs fixed and 2 speed
-              boosts.
-            </p>
-          </>
-        )}
-        {page === 1 && (
-          <>
-            <ReportingPreference checked={choice} disabled={saving} change={setChoice} />
-            <p className="text-sm text-muted-foreground">Change this anytime in Settings.</p>
           </>
         )}
         {page === LAST_PAGE && (
           <>
-            <div className="grid gap-2 text-sm">
-              <p>
-                Your kind words and support have been overwhelming. Thank you for making Plexo part
-                of your day.
-              </p>
-              <p>
-                Plexo will stay free forever, with no ads. If it’s made your downloads faster, a
-                star or a small donation keeps me going. And I’d love to hear what you want next.
-              </p>
-              <p>
-                Thanks to everyone who tested, shared and contributed to Plexo, and to Dhananjay
-                Bhosale for signing the Mac app.
-              </p>
-              <p>— Anmol</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {SUPPORT_LINKS.map(({ icon: Icon, label, href }) => (
-                <Button
-                  key={label}
-                  variant="outline"
-                  size="sm"
-                  nativeButton={false}
-                  render={<a href={href} target="_blank" rel="noreferrer" />}
-                >
-                  <Icon aria-hidden />
-                  {label}
-                </Button>
-              ))}
-            </div>
+            <ReportingPreference checked={choice} disabled={saving} change={setChoice} />
+            <p className="text-sm text-muted-foreground">
+              FinchFetch also has no automatic updater and sends no analytics. Your settings,
+              Telegram session and download ledger stay in its app-data folder on this computer.
+            </p>
           </>
         )}
         {error && <p role="alert">Couldn’t save your choice. Try again.</p>}

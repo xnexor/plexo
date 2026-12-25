@@ -64,7 +64,7 @@ test.describe('NZB post-processing, in a folder shared with other files', () => 
 
   test('only the NZB’s own archives are unpacked and deleted', async () => {
     test.skip(!SEVEN_ZIP, 'needs 7-Zip')
-    const folder = await mkdtemp(join(tmpdir(), 'plexo-pp-'))
+    const folder = await mkdtemp(join(tmpdir(), 'finchfetch-pp-'))
     try {
       const pack = (archive: string, file: string): void => {
         execFileSync(SEVEN_ZIP!, ['a', '-mx0', archive, file], { cwd: folder, stdio: 'ignore' })
@@ -96,7 +96,7 @@ test.describe('NZB post-processing, in a folder shared with other files', () => 
   test('a repair leaves other .par2 files alone, and only its own backups go', async () => {
     const par2 = spawnSync('par2', ['-V'], { stdio: 'ignore' }).error === undefined
     test.skip(!par2, 'needs par2')
-    const folder = await mkdtemp(join(tmpdir(), 'plexo-pp-'))
+    const folder = await mkdtemp(join(tmpdir(), 'finchfetch-pp-'))
     try {
       const run = (...args: string[]): void => {
         execFileSync('par2', args, { cwd: folder, stdio: 'ignore' })

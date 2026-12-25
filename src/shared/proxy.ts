@@ -1,20 +1,19 @@
 import type { ProxyConfig } from './types'
 
-/** The one route every download takes (babak.9): Plexo's own proxy, v2rayN's local
- * inbound by default, so only Plexo is tunneled while the rest of the computer —
- * Iranian sites included — stays direct with TUN off and no system proxy. */
+/** The one route every download takes (an earlier build): off by default; when the user turns it on, Telegram, HTTP and NZB
+ * downloads take this one route while other applications keep their own routing. */
 export const DEFAULT_PROXY: ProxyConfig = {
-  enabled: true,
+  enabled: false,
   type: 'socks5',
   host: '127.0.0.1',
-  port: 10808
+  port: 1080
 }
 
 export type DownloadRouteKind = 'http' | 'telegram' | 'nzb' | 'torrent'
 
 /** Whether starting this kind of download needs a network left on. With the proxy
  * route on, Telegram/HTTP/NZB need no network selection at all — the proxy is the
- * route, and a present network is only the label/limits carrier (babak.11: all
+ * route, and a present network is only the label/limits carrier (an earlier build: all
  * networks off in Settings must not block them). Torrents are never proxied, and
  * with the proxy off everything goes direct, so those still need a network on. */
 export function needsEnabledNetwork(

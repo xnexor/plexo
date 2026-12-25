@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { newTelegramMediaItems } from '../src/shared/telegramDedup'
 import type { FinishedDownload, TelegramMediaItem } from '../src/shared/types'
-import { expect as appExpect, test as appTest, type PlexoApp } from './fixtures'
+import { expect as appExpect, test as appTest, type FinchFetchApp } from './fixtures'
 
-// Duplicates must never download again (babak.20): the dialog's dedup used to be the only
+// Duplicates must never download again (an earlier build): the dialog's dedup used to be the only
 // guard, over a history capped at 500 — with more finished files than that, the oldest
 // fell out of history, the browser offered them as new in batches of 50, and starting a
 // batch saved second copies as `name (1)`. These tests pin every identity a duplicate can
@@ -132,12 +132,12 @@ test.describe('Telegram duplicate detection @smoke', () => {
     expect(newTelegramMediaItems([oldest], entries.slice(0, 500))).toEqual([oldest])
   })
 
-  test('an unfinished .plexo entry hides its name at any size', () => {
+  test('an unfinished .finchfetch entry hides its name at any size', () => {
     const staging = {
       kind: 'telegram' as const,
-      url: 'telegram://destination/clip.mp4.plexo',
+      url: 'telegram://destination/clip.mp4.finchfetch',
       fileName: 'clip.mp4',
-      destinationPath: '/downloads/clip.mp4.plexo',
+      destinationPath: '/downloads/clip.mp4.finchfetch',
       totalBytes: 100,
       bytesDownloaded: 100,
       completedAt: 1_700_000_100_000,
@@ -172,24 +172,24 @@ test.describe('Telegram duplicate detection @smoke', () => {
   })
 })
 
-appTest.use({ appEnv: { PLEXO_E2E_TELEGRAM_FAKE: '1' } })
+appTest.use({ appEnv: { FINCHFETCH_E2E_TELEGRAM_FAKE: '1' } })
 
 async function startFake(
-  plexo: PlexoApp,
+  finchfetch: FinchFetchApp,
   messageId: number,
   fileName: string,
   totalBytes: number
 ): Promise<string> {
-  return plexo.api.startDownload({
+  return finchfetch.api.startDownload({
     kind: 'telegram',
     messageId,
     mediaType: 'video',
     url: `telegram://saved-messages/${messageId}`,
-    destinationDir: plexo.dirs.dest,
+    destinationDir: finchfetch.dirs.dest,
     suggestedFileName: fileName,
     totalBytes,
     supportsRanges: true,
-    interfaceIds: (await plexo.api.listInterfaces()).map((iface) => iface.id),
+    interfaceIds: (await finchfetch.api.listInterfaces()).map((iface) => iface.id),
     etag: null,
     lastModified: null
   })
@@ -198,49 +198,49 @@ async function startFake(
 appTest.describe('Telegram duplicate refusal at start', () => {
   appTest(
     'a file already in the destination folder is refused, with no (1) copy @smoke',
-    async ({ plexo }) => {
+    async ({ finchfetch }) => {
       // The original is already there, same name and size, but history knows nothing of it
       // (downloaded before the ledger, or fallen out of the capped history): the manager
-      // must still refuse, and must not create clip (1).mp4 or its .plexo.
-      await writeFile(join(plexo.dirs.dest, 'clip.mp4'), Buffer.alloc(3 * 1024 * 1024, 7))
-      await appExpect(startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
+      // must still refuse, and must not create clip (1).mp4 or its .finchfetch.
+      await writeFile(join(finchfetch.dirs.dest, 'clip.mp4'), Buffer.alloc(3 * 1024 * 1024, 7))
+      await appExpect(startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
         /Already downloaded/
       )
-      expect((await readdir(plexo.dirs.dest)).sort()).toEqual(['clip.mp4'])
+      expect((await readdir(finchfetch.dirs.dest)).sort()).toEqual(['clip.mp4'])
     }
   )
 
   appTest(
     'downloading, relaunching and starting the same file again is refused @smoke',
-    async ({ plexo }) => {
-      const id = await startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024)
+    async ({ finchfetch }) => {
+      const id = await startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024)
       await appExpect
-        .poll(async () => (await plexo.byId(id))?.status, { timeout: 30_000 })
+        .poll(async () => (await finchfetch.byId(id))?.status, { timeout: 30_000 })
         .toBe('completed')
       // A second start in the same session, and another after a relaunch (history and the
       // dedup ledger are what survive), are both refused; no second copy appears.
-      await appExpect(startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
+      await appExpect(startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
         /Already downloaded/
       )
-      await plexo.relaunch()
-      await appExpect(startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
+      await finchfetch.relaunch()
+      await appExpect(startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024)).rejects.toThrow(
         /Already downloaded/
       )
-      const names = await readdir(plexo.dirs.dest)
+      const names = await readdir(finchfetch.dirs.dest)
       expect(names.sort()).toEqual(['clip.mp4'])
-      expect(existsSync(join(plexo.dirs.dest, 'clip (1).mp4'))).toBe(false)
+      expect(existsSync(join(finchfetch.dirs.dest, 'clip (1).mp4'))).toBe(false)
     }
   )
 
-  appTest('a whole batch started at once queues each file only once', async ({ plexo }) => {
+  appTest('a whole batch started at once queues each file only once', async ({ finchfetch }) => {
     const attempts = await Promise.allSettled([
-      startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024),
-      startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024),
-      startFake(plexo, 1, 'clip.mp4', 3 * 1024 * 1024)
+      startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024),
+      startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024),
+      startFake(finchfetch, 1, 'clip.mp4', 3 * 1024 * 1024)
     ])
     expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1)
     expect(attempts.filter((attempt) => attempt.status === 'rejected')).toHaveLength(2)
-    const running = (await plexo.all()).filter((state) => state.fileName.startsWith('clip'))
+    const running = (await finchfetch.all()).filter((state) => state.fileName.startsWith('clip'))
     expect(running).toHaveLength(1)
   })
 })

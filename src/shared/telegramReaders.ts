@@ -1,5 +1,5 @@
 /** How many Telegram connections (readers) one download may run at once, all over the
- * one proxy route. 8 is the default — upstream Plexo's fixed count; 12 measured faster
+ * one proxy route. 8 is the default — upstream FinchFetch's fixed count; 12 measured faster
  * (2026-12-20: 8 gave ~1.2 MB/s, 12 gave ~1.6 MB/s, 16 no better) but the extra parallel
  * senders amplify session churn on a fragile route, so 12/16 stay opt-in and 4 is the
  * calm setting for fragile networks. */

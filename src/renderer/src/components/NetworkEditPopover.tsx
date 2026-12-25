@@ -23,7 +23,7 @@ const fieldLabelClass =
 
 const MAX_NETWORK_NAME_LENGTH = 40
 
-/** Rename/recolor one network. The proxy is one global route in Settings (babak.9),
+/** Rename/recolor one network. The proxy is one global route in Settings (an earlier build),
  * not per network. Edits are a draft saved when the popover closes — Done, Enter or
  * clicking away — and thrown away on Escape. */
 export function NetworkEditPopover({

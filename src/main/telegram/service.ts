@@ -60,30 +60,19 @@ const STORE_PATH = (): string => join(app.getPath('userData'), 'telegram-auth.js
 const AUTH_LOSS_LOG_PATH = (): string => join(app.getPath('userData'), 'telegram-auth-loss.log')
 
 /** Listing page size, and the most messages one listing request may return. */
-const LIST_PAGE = 50
+const LIST_PAGE = 100
 
 /** File-DC sender connections live in one shared pool for the whole service
  * (senderPool.ts), capped at the reader count Settings chose — not one pool
  * per download minting fresh per-DC keys for every file. */
-
-/** Plexo's own api credentials, replaced into release builds at build time (see
- * electron.vite.config.ts). When present, signing in needs only a phone or the QR — the api
- * form becomes an advanced fallback. */
-const BUNDLED_CREDENTIALS: { apiId: number; apiHash: string } | undefined =
-  typeof __PLEXO_TG_API_ID__ === 'number' &&
-  __PLEXO_TG_API_ID__ > 0 &&
-  typeof __PLEXO_TG_API_HASH__ === 'string' &&
-  __PLEXO_TG_API_HASH__ !== ''
-    ? { apiId: __PLEXO_TG_API_ID__, apiHash: __PLEXO_TG_API_HASH__ }
-    : undefined
 
 interface StoredAuth {
   /** Sealed (safeStorage) or plain JSON of TelegramCredentials. */
   credentials?: string
   /** Sealed (safeStorage) or plain GramJS session string. */
   session?: string
-  /** The stored credentials are the user's own, not the bundled pair: they keep winning over
-   * it until the fields are emptied or new keys are typed. */
+  /** The stored credentials are the user's own. FinchFetch bundles no Telegram
+   * credentials, so a record without this mark is not restored. */
   ownKeys?: boolean
 }
 
@@ -350,7 +339,7 @@ function authErrorCode(error: unknown): string {
  * the raw socket is tunnelled through an HTTP/HTTPS proxy (proxyTunnel.ts) — GramJS's own
  * proxy support covers SOCKS only, so SOCKS goes through GramJS itself and this class is
  * only for the HTTP family. No interface binding anywhere: the one proxy route is the
- * whole point (babak.9), so Telegram works with TUN off while the rest of the computer
+ * whole point (an earlier build), so Telegram works with TUN off while the rest of the computer
  * stays direct.
  */
 class ProxyPromisedSocket {
@@ -468,7 +457,7 @@ function proxySocketClass(proxy: ProxyConfig): unknown {
   }
 }
 
-/** A connection failure with the proxy on, said plainly: v2rayN not running is the
+/** A connection failure with the proxy on, said plainly: the proxy not running is the
  * usual cause, and a bare ECONNREFUSED reads like Telegram is down. */
 function proxyError(proxy: ProxyConfig, cause: unknown): Error {
   const message = describeError(cause)
@@ -477,7 +466,7 @@ function proxyError(proxy: ProxyConfig, cause: unknown): Error {
     return cause instanceof Error ? cause : new Error(message)
   }
   return new Error(
-    `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is v2rayN running? (${message})`,
+    `Proxy ${proxy.type}://${proxy.host}:${proxy.port} unreachable — is the proxy running? (${message})`,
     { cause }
   )
 }
@@ -517,14 +506,13 @@ export class TelegramService implements TelegramServiceApi {
   private phoneCodeHash?: string
   /** The live QR sign-in, so switching to the phone flow or signing out can stop its polling. */
   private qrAbort?: AbortController
-  /** Whether the credentials in play are the user's own, not the bundled pair — what
-   * `hasOwnKeys` in the state says, and what keeps them winning over the bundle. */
+  /** Whether the credentials in play are the user's own — what `hasOwnKeys`
+   * in the state says. */
   private usingOwnKeys = false
   private auth: TelegramAuthState = {
     signedIn: false,
     awaitingCode: false,
-    awaitingPassword: false,
-    bundled: BUNDLED_CREDENTIALS !== undefined
+    awaitingPassword: false
   }
   /** Serializes every client lifecycle change — ready/rebuild, open, proxy
    * change, sign-out — so concurrent readers can never build duplicate
@@ -726,9 +714,9 @@ export class TelegramService implements TelegramServiceApi {
     const credentials = stored.credentials
       ? (JSON.parse(unseal(stored.credentials) ?? 'null') as TelegramCredentials | null)
       : null
-    if (!credentials?.apiId || !credentials.apiHash) {
-      // No credentials of the user's own: a bundled build can still offer the QR.
-      if (BUNDLED_CREDENTIALS) this.onChange?.(this.authState())
+    if (!credentials?.apiId || !credentials.apiHash || stored.ownKeys !== true) {
+      // FinchFetch bundles no Telegram credentials. Anything not marked as the
+      // user's own registration is left unrestored rather than reused.
       return
     }
     this.credentials = credentials
@@ -737,7 +725,6 @@ export class TelegramService implements TelegramServiceApi {
       signedIn: false,
       awaitingCode: false,
       awaitingPassword: false,
-      bundled: BUNDLED_CREDENTIALS !== undefined,
       hasOwnKeys: this.usingOwnKeys,
       apiId: credentials.apiId,
       phone: credentials.phone
@@ -748,7 +735,7 @@ export class TelegramService implements TelegramServiceApi {
       return
     }
     // A stored session exists: until Telegram itself rejects it, this is
-    // 'restoring'/'unreachable', never the sign-in dialog (babak.18).
+    // 'restoring'/'unreachable', never the sign-in dialog (an earlier build).
     this.auth = { ...this.auth, sessionState: 'restoring', error: undefined }
     this.onChange?.(this.authState())
     let opened: TelegramClient | undefined
@@ -853,24 +840,21 @@ export class TelegramService implements TelegramServiceApi {
     return client
   }
 
-  /** Connects and sends the login code. A release build has Plexo's own credentials bundled,
-   * so only the phone is asked for; otherwise the user's api_id/api_hash come in too. Stops
-   * any QR sign-in that was waiting. */
+  /** Connects and sends the login code with the user's own api_id/api_hash.
+   * Stops any QR sign-in that was waiting. */
   async startLogin(input: TelegramCredentials): Promise<void> {
     this.cancelRestoreRetry()
     this.authEpoch += 1
     this.qrAbort?.abort()
-    // Priority: keys the user just typed, then his own stored pair, then the bundled one.
+    // Priority: keys the user just typed, then their own stored pair.
     const ownApiId = Math.floor(Number(input.apiId))
     const ownGiven = Number.isSafeInteger(ownApiId) && ownApiId > 0 && input.apiHash.trim() !== ''
     const storedOwn =
       this.usingOwnKeys && this.credentials?.apiId && this.credentials.apiHash
         ? this.credentials
         : undefined
-    const apiId = ownGiven ? ownApiId : (storedOwn?.apiId ?? BUNDLED_CREDENTIALS?.apiId)
-    const apiHash = ownGiven
-      ? input.apiHash.trim()
-      : (storedOwn?.apiHash ?? BUNDLED_CREDENTIALS?.apiHash)
+    const apiId = ownGiven ? ownApiId : storedOwn?.apiId
+    const apiHash = ownGiven ? input.apiHash.trim() : storedOwn?.apiHash
     const phone = input.phone.trim()
     if (apiId === undefined || !Number.isSafeInteger(apiId) || apiId <= 0)
       throw new Error('Enter the api_id from my.telegram.org.')
@@ -886,7 +870,6 @@ export class TelegramService implements TelegramServiceApi {
         signedIn: false,
         awaitingCode: true,
         awaitingPassword: false,
-        bundled: BUNDLED_CREDENTIALS !== undefined,
         hasOwnKeys: this.usingOwnKeys,
         apiId,
         phone
@@ -906,19 +889,16 @@ export class TelegramService implements TelegramServiceApi {
   }
 
   /** Starts a QR sign-in: the dialog is fed fresh login tokens (rendered as a QR that Telegram
-   * rotates) until the user scans one from Settings → Devices. Needs credentials — Plexo's
-   * own when bundled, else the user's from an earlier sign-in. A two-step-verification
+   * rotates) until the user scans one from Settings → Devices. Needs the user's
+   * own credentials from an earlier sign-in. A two-step-verification
    * account moves the dialog on to its password step after the scan. */
   async startQrLogin(): Promise<void> {
     this.cancelRestoreRetry()
     this.authEpoch += 1
     this.qrAbort?.abort()
-    const credentials =
-      this.credentials ?? (BUNDLED_CREDENTIALS ? { ...BUNDLED_CREDENTIALS, phone: '' } : undefined)
+    const credentials = this.usingOwnKeys ? this.credentials : undefined
     if (!credentials) {
-      throw new Error(
-        'This build has no Telegram credentials — enter your own api_id/api_hash once and the QR works from the next launch.'
-      )
+      throw new Error('Enter your own api_id/api_hash once and the QR works from the next launch.')
     }
     this.credentials = credentials
     const abort = new AbortController()
@@ -935,7 +915,6 @@ export class TelegramService implements TelegramServiceApi {
         awaitingPassword: false,
         awaitingQr: true,
         qrDataUrl: dataUrl,
-        bundled: BUNDLED_CREDENTIALS !== undefined,
         hasOwnKeys: this.usingOwnKeys,
         apiId: credentials.apiId,
         error: undefined
@@ -947,7 +926,6 @@ export class TelegramService implements TelegramServiceApi {
       awaitingCode: false,
       awaitingPassword: false,
       awaitingQr: true,
-      bundled: BUNDLED_CREDENTIALS !== undefined,
       hasOwnKeys: this.usingOwnKeys,
       apiId: credentials.apiId
     }
@@ -1072,7 +1050,6 @@ export class TelegramService implements TelegramServiceApi {
       signedIn: true,
       awaitingCode: false,
       awaitingPassword: false,
-      bundled: BUNDLED_CREDENTIALS !== undefined,
       hasOwnKeys: this.usingOwnKeys,
       apiId: credentials.apiId,
       phone: credentials.phone,
@@ -1110,14 +1087,12 @@ export class TelegramService implements TelegramServiceApi {
     this.phoneCodeHash = undefined
     // The api registration isn't the account — the session was. Keeping it lets the next
     // sign-in lead with the QR instead of the api form.
-    const credentials =
-      this.credentials ?? (BUNDLED_CREDENTIALS ? { ...BUNDLED_CREDENTIALS, phone: '' } : undefined)
+    const credentials = this.usingOwnKeys ? this.credentials : undefined
     this.credentials = credentials
     this.auth = {
       signedIn: false,
       awaitingCode: false,
       awaitingPassword: false,
-      bundled: BUNDLED_CREDENTIALS !== undefined,
       hasOwnKeys: this.usingOwnKeys,
       ...(credentials && { apiId: credentials.apiId })
     }
@@ -1429,13 +1404,13 @@ export class TelegramService implements TelegramServiceApi {
         if (result instanceof Api.upload.FileCdnRedirect) {
           throw new TelegramFileError(
             'other',
-            'Telegram served this file from a CDN, which Plexo can’t fetch.'
+            'Telegram served this file from a CDN, which FinchFetch can’t fetch.'
           )
         }
         outcome = 'ok'
         return result.bytes
       } catch (error) {
-        // babak.18: only a killed auth key evicts a sender at once. A
+        // an earlier build: only a killed auth key evicts a sender at once. A
         // transient failure (tunnel drop, chunk timeout, closed socket)
         // keeps it — GramJS auto-reconnects the sender with the same key
         // and resends pending requests, while evicting minted a fresh
@@ -1472,7 +1447,7 @@ export class TelegramService implements TelegramServiceApi {
         sourceDisposed = true
       },
       dropConnections: async (): Promise<void> => {
-        // babak.18: a stall/reset/resume no longer drops the sender pool.
+        // an earlier build: a stall/reset/resume no longer drops the sender pool.
         // Dropping on every stall rebuilt all senders (connect + auth
         // export/import each) exactly when the tunnel was already failing,
         // which is the churn that kept downloads at zero. The senders
@@ -1661,7 +1636,6 @@ export class TelegramService implements TelegramServiceApi {
           signedIn: false,
           awaitingCode: false,
           awaitingPassword: false,
-          bundled: BUNDLED_CREDENTIALS !== undefined,
           hasOwnKeys: this.usingOwnKeys,
           ...(credentials && {
             apiId: credentials.apiId,
@@ -1686,7 +1660,7 @@ export class TelegramService implements TelegramServiceApi {
    * writes the authorization handshake into a shared init object, so several connections
    * created at once clobber each other's handshake (AUTH_BYTES_INVALID). The connection
    * takes the same proxy route as the main client. A failed build fails as a network
-   * error and the transfer retries with backoff (babak.18 removed the fallback to
+   * error and the transfer retries with backoff (an earlier build removed the fallback to
    * GramJS's shared borrowed sender: its internal reconnect loop kept retrying
    * orphaned behind our timeout, another churn source on a dead tunnel). */
   private async createSender(dcId: number): Promise<{ sender: MTProtoSender; owned: boolean }> {
@@ -1787,7 +1761,7 @@ export class TelegramService implements TelegramServiceApi {
                 apiId: identity?.apiId ?? this.credentials!.apiId,
                 deviceModel: identity?.deviceModel ?? 'Desktop',
                 systemVersion: identity?.systemVersion ?? 'unknown',
-                appVersion: identity?.appVersion ?? 'Plexo Babak',
+                appVersion: identity?.appVersion ?? 'FinchFetch',
                 systemLangCode: identity?.systemLangCode ?? 'en',
                 langPack: identity?.langPack ?? '',
                 langCode: identity?.langCode ?? 'en',

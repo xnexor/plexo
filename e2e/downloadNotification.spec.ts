@@ -84,7 +84,7 @@ function harness(
       body: '087.mp4 has finished downloading. Click to show in folder.',
       revealPath,
       revealFailedTitle: "Couldn't show the download",
-      revealFailedBody: '087.mp4 may have moved or been deleted. Click to open Plexo.'
+      revealFailedBody: '087.mp4 may have moved or been deleted. Click to open FinchFetch.'
     })
   return {
     notifier,
@@ -102,7 +102,7 @@ function harness(
 
 test.describe('download notification click @smoke', () => {
   test('clicking the completion toast reveals the file in its folder', async () => {
-    const file = 'E:\\twitter bot\\087.mp4'
+    const file = 'D:\\Downloads\\087.mp4'
     const { toasts, revealed, errors, complete } = harness([file])
     complete(file)
     expect(toasts).toHaveLength(1)
@@ -116,7 +116,7 @@ test.describe('download notification click @smoke', () => {
   })
 
   test('a moved file opens its folder and says it could not be shown', async () => {
-    const folder = 'E:\\twitter bot'
+    const folder = 'D:\\Downloads'
     const { toasts, revealed, opened, errors, complete } = harness([folder])
     complete(`${folder}\\087.mp4`)
     toasts[0].click()
@@ -128,9 +128,9 @@ test.describe('download notification click @smoke', () => {
     expect(toasts[1].options.title).toBe("Couldn't show the download")
   })
 
-  test('a missing folder reports the failure and offers Plexo instead', async () => {
+  test('a missing folder reports the failure and offers FinchFetch instead', async () => {
     const { toasts, opened, errors, complete, windowShown } = harness([])
-    complete('E:\\twitter bot\\087.mp4')
+    complete('D:\\Downloads\\087.mp4')
     toasts[0].click()
     await expect.poll(() => toasts).toHaveLength(2)
     expect(opened).toEqual([])
@@ -140,32 +140,32 @@ test.describe('download notification click @smoke', () => {
   })
 
   test('Explorer refusing the reveal falls back to opening the folder', async () => {
-    const file = 'E:\\twitter bot\\087.mp4'
-    const { toasts, opened, errors, complete } = harness([file, 'E:\\twitter bot'], {
+    const file = 'D:\\Downloads\\087.mp4'
+    const { toasts, opened, errors, complete } = harness([file, 'D:\\Downloads'], {
       revealThrows: true
     })
     complete(file)
     toasts[0].click()
-    await expect.poll(() => opened).toEqual(['E:\\twitter bot'])
+    await expect.poll(() => opened).toEqual(['D:\\Downloads'])
     expect(errors).toHaveLength(1)
     await expect.poll(() => toasts).toHaveLength(2)
   })
 
   test('explorer.exe failing to start falls back to opening the folder', async () => {
-    const file = 'E:\\twitter bot\\087.mp4'
-    const { toasts, opened, errors, complete } = harness([file, 'E:\\twitter bot'], {
+    const file = 'D:\\Downloads\\087.mp4'
+    const { toasts, opened, errors, complete } = harness([file, 'D:\\Downloads'], {
       revealRejects: true
     })
     complete(file)
     toasts[0].click()
-    await expect.poll(() => opened).toEqual(['E:\\twitter bot'])
+    await expect.poll(() => opened).toEqual(['D:\\Downloads'])
     expect(errors).toHaveLength(1)
     await expect.poll(() => toasts).toHaveLength(2)
   })
 
   test('the Explorer /select argument quotes spaces and commas in the path', () => {
-    expect(explorerSelectArgument('E:\\twitter bot\\087.mp4')).toBe(
-      '/select,"E:\\twitter bot\\087.mp4"'
+    expect(explorerSelectArgument('D:\\Downloads\\087.mp4')).toBe(
+      '/select,"D:\\Downloads\\087.mp4"'
     )
     expect(explorerSelectArgument('E:\\my videos, new\\a, b.mp4')).toBe(
       '/select,"E:\\my videos, new\\a, b.mp4"'
@@ -174,25 +174,25 @@ test.describe('download notification click @smoke', () => {
 
   test('with notifications off, complete and failure toasts are suppressed', () => {
     const { notifier, toasts, complete } = harness([], { enabled: false })
-    complete('E:\\twitter bot\\087.mp4')
+    complete('D:\\Downloads\\087.mp4')
     notifier.notify({ title: 'Download failed', body: '087.mp4: connection dropped' })
     expect(toasts).toHaveLength(0)
   })
 
   test('turning notifications on shows toasts again, off suppresses them', () => {
     const { toasts, complete, setEnabled } = harness([], { enabled: false })
-    complete('E:\\twitter bot\\087.mp4')
+    complete('D:\\Downloads\\087.mp4')
     expect(toasts).toHaveLength(0)
     setEnabled(true)
-    complete('E:\\twitter bot\\087.mp4')
+    complete('D:\\Downloads\\087.mp4')
     expect(toasts).toHaveLength(1)
     expect(toasts[0].shown).toBe(true)
     setEnabled(false)
-    complete('E:\\twitter bot\\088.mp4')
+    complete('D:\\Downloads\\088.mp4')
     expect(toasts).toHaveLength(1)
   })
 
-  test('a plain notification click opens Plexo', async () => {
+  test('a plain notification click opens FinchFetch', async () => {
     const { notifier, toasts, windowShown } = harness([])
     notifier.notify({ title: 'Download failed', body: '087.mp4: connection dropped' })
     toasts[0].click()

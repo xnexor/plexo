@@ -28,16 +28,16 @@ const startRequests = (origin: Origin): number =>
   origin.log.filter((entry) => entry.path === '/start').length
 
 test('a signed URL that expires mid-download is refreshed from the link it came from', async ({
-  plexo,
+  finchfetch,
   serve
 }) => {
   const origin = await serve({ size: SIZE, bytesPerSecond: 512 * 1024 })
   const link = signedLink(origin)
-  await plexo.start(origin.url('/start'), origin.sha256, { connections: 2 })
-  await plexo.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
+  await finchfetch.start(origin.url('/start'), origin.sha256, { connections: 2 })
+  await finchfetch.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
   link.expire()
 
-  const done = await plexo.waitForHttpStatus(['completed', 'error'], 60_000)
+  const done = await finchfetch.waitForHttpStatus(['completed', 'error'], 60_000)
   expect(done.status).toBe('completed')
   expect(done.url).toBe(origin.url('/files/test.bin?sig=2'))
   expect(done.requestedUrl).toBe(origin.url('/start'))
@@ -45,48 +45,53 @@ test('a signed URL that expires mid-download is refreshed from the link it came 
   expect(startRequests(origin)).toBe(2)
 })
 
-test('a signed URL that expired while paused is refreshed on resume', async ({ plexo, serve }) => {
+test('a signed URL that expired while paused is refreshed on resume', async ({
+  finchfetch,
+  serve
+}) => {
   const origin = await serve({ size: SIZE, bytesPerSecond: 512 * 1024 })
   const link = signedLink(origin)
-  const id = await plexo.start(origin.url('/start'), origin.sha256, { connections: 2 })
-  await plexo.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
-  await plexo.api.pauseDownload(id)
-  await plexo.waitForStatus('paused')
+  const id = await finchfetch.start(origin.url('/start'), origin.sha256, { connections: 2 })
+  await finchfetch.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
+  await finchfetch.api.pauseDownload(id)
+  await finchfetch.waitForStatus('paused')
   link.expire() // paused for longer than the signature lasts
-  await plexo.api.resumeDownload(id)
+  await finchfetch.api.resumeDownload(id)
 
-  const done = await plexo.waitForHttpStatus(['completed', 'error'], 60_000)
+  const done = await finchfetch.waitForHttpStatus(['completed', 'error'], 60_000)
   expect(done.status).toBe('completed')
   expect(done.url).toBe(origin.url('/files/test.bin?sig=2'))
   expect(startRequests(origin)).toBe(2)
 })
 
-test('the link it came from is kept across a relaunch', async ({ plexo, serve }) => {
+test('the link it came from is kept across a relaunch', async ({ finchfetch, serve }) => {
   const origin = await serve({ size: SIZE, bytesPerSecond: 512 * 1024 })
   const link = signedLink(origin)
-  const id = await plexo.start(origin.url('/start'), origin.sha256, { connections: 2 })
-  await plexo.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
-  await plexo.quit()
+  const id = await finchfetch.start(origin.url('/start'), origin.sha256, { connections: 2 })
+  await finchfetch.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
+  await finchfetch.quit()
   link.expire()
-  await plexo.launch()
+  await finchfetch.launch()
 
-  expect((await plexo.currentHttp())?.status).toBe('paused')
-  await plexo.api.resumeDownload(id)
-  expect((await plexo.waitForHttpStatus(['completed', 'error'], 60_000)).status).toBe('completed')
+  expect((await finchfetch.currentHttp())?.status).toBe('paused')
+  await finchfetch.api.resumeDownload(id)
+  expect((await finchfetch.waitForHttpStatus(['completed', 'error'], 60_000)).status).toBe(
+    'completed'
+  )
   expect(startRequests(origin)).toBe(2)
 })
 
 test('a link that no longer works itself still fails the download, asked once', async ({
-  plexo,
+  finchfetch,
   serve
 }) => {
   const origin = await serve({ size: SIZE, bytesPerSecond: 512 * 1024 })
   const link = signedLink(origin, true)
-  await plexo.start(origin.url('/start'), origin.sha256, { connections: 2 })
-  await plexo.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
+  await finchfetch.start(origin.url('/start'), origin.sha256, { connections: 2 })
+  await finchfetch.waitUntil((state) => state.bytesDownloaded > 4 * BLOCK, 20_000)
   link.expire()
 
-  const failed = await plexo.waitForHttpStatus(['completed', 'error'], 60_000)
+  const failed = await finchfetch.waitForHttpStatus(['completed', 'error'], 60_000)
   expect(failed.status).toBe('error')
   expect(describeError(failed.error)).toBe(
     'This link no longer works. Paste a new link to continue.'
@@ -102,10 +107,12 @@ test.describe('a signed URL that expires while the last block is split', () => {
   const MIB = 1024 * 1024
   const SPLIT_SIZE = 5 * MIB
   const LAST = 4 * MIB
-  test.use({ appEnv: { PLEXO_E2E_BLOCK_BYTES: String(MIB), PLEXO_E2E_SILENT_MS: '1000' } })
+  test.use({
+    appEnv: { FINCHFETCH_E2E_BLOCK_BYTES: String(MIB), FINCHFETCH_E2E_SILENT_MS: '1000' }
+  })
 
   test('the split part is fetched from the fresh URL, and nothing twice', async ({
-    plexo,
+    finchfetch,
     serve
   }) => {
     const origin = await serve({ size: SPLIT_SIZE, bytesPerSecond: 128 * 1024 })
@@ -117,9 +124,9 @@ test.describe('a signed URL that expires while the last block is split', () => {
       if (refused === null && range && range.start > LAST) refused = range.start
       return refused === null ? 'ok' : { status: 403 }
     })
-    await plexo.start(origin.url('/start'), origin.sha256, { connections: 4 })
+    await finchfetch.start(origin.url('/start'), origin.sha256, { connections: 4 })
 
-    const done = await plexo.waitForHttpStatus(['completed', 'error'], 60_000)
+    const done = await finchfetch.waitForHttpStatus(['completed', 'error'], 60_000)
     expect(refused, 'a split was refused').not.toBeNull()
     expect(done.status).toBe('completed')
     expect(done.url).toBe(origin.url('/files/test.bin?sig=2'))

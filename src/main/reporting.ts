@@ -1,7 +1,7 @@
 import type { InitialState } from '../shared/types'
 
 /**
- * Plexo Babak (personal fork): crash reporting is removed, not merely switched off.
+ * FinchFetch includes no crash reporting, not merely switched off.
  * There is no Sentry SDK in this build and nothing here ever opens a network
  * connection. The exports stay so callers that report a failure keep compiling;
  * a failure is simply not sent anywhere.

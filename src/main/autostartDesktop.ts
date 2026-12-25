@@ -113,7 +113,7 @@ export function readLinuxDesktopEntry(path: string): LinuxDesktopEntry | null {
 }
 
 export function buildLinuxDesktopFile(executable: string, startMinimized: boolean): string {
-  return `[Desktop Entry]\nType=Application\nVersion=1.0\nName=Plexo\nComment=Plexo Download Manager\nExec=${formatLinuxExecLine(executable, startMinimized)}\nStartupNotify=false\nTerminal=false\n`
+  return `[Desktop Entry]\nType=Application\nVersion=1.0\nName=FinchFetch\nComment=FinchFetch Download Manager\nExec=${formatLinuxExecLine(executable, startMinimized)}\nStartupNotify=false\nTerminal=false\n`
 }
 
 /** Replace atomically; also used synchronously while electron-updater is about to exit. */
@@ -147,12 +147,12 @@ function editedContent(
   const main = section(content)
   if (!main) {
     if (enable) return buildLinuxDesktopFile(executable, minimized ?? false)
-    throw new Error('The Plexo autostart entry has no Desktop Entry section')
+    throw new Error('The FinchFetch autostart entry has no Desktop Entry section')
   }
   const exec = getKey(main.body, 'Exec')
   const args = exec ? argumentsOf(exec) : null
   if (!args?.[0]?.value && !enable)
-    throw new Error('The Plexo autostart entry has an invalid Exec command')
+    throw new Error('The FinchFetch autostart entry has an invalid Exec command')
   let tail = args?.slice(1) ?? []
   if (minimized !== undefined) {
     tail = tail.filter(({ value }) => !minimizedFlags.has(value))
@@ -166,7 +166,7 @@ function editedContent(
   }
   if (enable) {
     body = setKey(body, 'Type', 'Application')
-    if (getKey(body, 'Name') === null) body = setKey(body, 'Name', 'Plexo Babak')
+    if (getKey(body, 'Name') === null) body = setKey(body, 'Name', 'FinchFetch')
     if (getKey(body, 'Hidden') !== null) body = setKey(body, 'Hidden', 'false')
     if (getKey(body, 'X-GNOME-Autostart-enabled') !== null)
       body = setKey(body, 'X-GNOME-Autostart-enabled', 'true')

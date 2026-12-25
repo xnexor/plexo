@@ -33,7 +33,7 @@ test.describe('USB network adapters on Linux @smoke', () => {
 
   test.skip(process.platform !== 'linux', 'reads Linux sysfs')
   test.beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'plexo-sysfs-'))
+    root = await mkdtemp(join(tmpdir(), 'finchfetch-sysfs-'))
   })
   test.afterEach(() => rm(root, { recursive: true, force: true }))
 

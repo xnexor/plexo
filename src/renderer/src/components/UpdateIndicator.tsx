@@ -1,4 +1,3 @@
-import { DOWNLOAD_PAGE } from '@shared/links'
 import type { UpdateState } from '@shared/types'
 import { CircleAlert, CircleArrowUp } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -11,23 +10,23 @@ function describe({ status, version, percent, autoUpdate }: UpdateState): string
     case 'checking':
       return 'Checking for updates…'
     case 'available':
-      return `Plexo ${version} is available`
+      return `FinchFetch ${version} is available`
     case 'downloading':
-      return `Downloading Plexo ${version}… ${percent}%`
+      return `Downloading FinchFetch ${version}… ${percent}%`
     case 'ready':
-      return `Plexo ${version} is ready`
+      return `FinchFetch ${version} is ready`
     case 'error':
-      return `Couldn’t install Plexo ${version}`
+      return `Couldn’t install FinchFetch ${version}`
     default:
-      return autoUpdate ? 'Plexo updates automatically' : 'Automatic updates are off'
+      return autoUpdate ? 'FinchFetch updates automatically' : 'Automatic updates are off'
   }
 }
 
 function useUpdateState(): UpdateState {
   const [update, setUpdate] = useState<UpdateState>({ status: 'idle', autoUpdate: false })
   useEffect(() => {
-    const stop = window.plexo.onUpdateState(setUpdate)
-    window.plexo.updateState().then(setUpdate, () => {})
+    const stop = window.finchFetch.onUpdateState(setUpdate)
+    window.finchFetch.updateState().then(setUpdate, () => {})
     return stop
   }, [])
   return update
@@ -37,7 +36,7 @@ const CHIP =
   'flex h-[26px] min-w-[26px] shrink-0 cursor-default items-center gap-1.5 rounded-[6px] border-[0.5px] border-border bg-secondary px-[5px] [-webkit-app-region:no-drag]'
 
 /** Like Claude desktop, but it also shows the download and a failed install: nothing while there's
- * no update, then progress, then one click to restart. A failed install sends you to the website. */
+ * no update, then progress, then one click to restart. A failed install is reported in place. */
 export function UpdateIndicator(): React.JSX.Element | null {
   const update = useUpdateState()
   const { status, percent } = update
@@ -72,7 +71,7 @@ export function UpdateIndicator(): React.JSX.Element | null {
     chip = (
       <button
         type="button"
-        onClick={() => void window.plexo.restartToUpdate()}
+        onClick={() => void window.finchFetch.restartToUpdate()}
         className={`${CHIP} text-primary`}
       >
         <CircleArrowUp size={15} strokeWidth={1.3} />
@@ -81,15 +80,10 @@ export function UpdateIndicator(): React.JSX.Element | null {
     )
   } else if (status === 'error') {
     chip = (
-      <a
-        href={DOWNLOAD_PAGE}
-        target="_blank"
-        rel="noreferrer"
-        className={`${CHIP} text-[var(--text-secondary)]`}
-      >
+      <span className={`${CHIP} text-[var(--text-secondary)]`}>
         <CircleAlert size={15} strokeWidth={1.3} />
         Update failed
-      </a>
+      </span>
     )
   } else {
     return null
@@ -99,9 +93,9 @@ export function UpdateIndicator(): React.JSX.Element | null {
       <TooltipTrigger render={chip} />
       <TooltipContent>
         {status === 'downloading'
-          ? `Plexo ${update.version} · ${percent}%`
+          ? `FinchFetch ${update.version} · ${percent}%`
           : status === 'error'
-            ? `${describe(update)}. Get it from the website.`
+            ? describe(update)
             : describe(update)}
       </TooltipContent>
     </Tooltip>
@@ -118,12 +112,15 @@ export function UpdatesPage(): React.JSX.Element {
         <Switch checked={false} disabled onCheckedChange={() => {}} />
       </label>
       <p className="text-sm text-muted-foreground">
-        Automatic updates are removed in this personal build. It never checks the original author’s
-        releases; new versions are built and installed by hand.
+        FinchFetch has no automatic updater. It never checks for updates; new versions are installed
+        by hand from a release you choose.
       </p>
       {update.status === 'available' && (
-        <Button className="justify-self-start" onClick={() => void window.plexo.downloadUpdate()}>
-          Download Plexo {update.version}
+        <Button
+          className="justify-self-start"
+          onClick={() => void window.finchFetch.downloadUpdate()}
+        >
+          Download FinchFetch {update.version}
         </Button>
       )}
     </div>

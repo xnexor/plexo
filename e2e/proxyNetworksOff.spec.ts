@@ -4,9 +4,9 @@ import {
   type AddressInfo,
   type Socket
 } from 'node:net'
-import { BLOCK, expect, test, type PlexoApp } from './fixtures'
+import { BLOCK, expect, test, type FinchFetchApp } from './fixtures'
 
-// babak.11: with the global proxy on, every network may be off in Settings and
+// an earlier build: with the global proxy on, every network may be off in Settings and
 // Telegram/HTTP downloads still start through the proxy (the live bug: the
 // Telegram dialog disabled its Download button, "All networks are off", until
 // Ethernet 5 was switched back on as a workaround). With the proxy off, and for
@@ -14,9 +14,9 @@ import { BLOCK, expect, test, type PlexoApp } from './fixtures'
 
 test.use({
   appEnv: {
-    PLEXO_E2E_TELEGRAM_FAKE: '1',
+    FINCHFETCH_E2E_TELEGRAM_FAKE: '1',
     // 500ms a chunk: a 3 MiB file takes ~3s, leaving a window to switch networks off mid-flight.
-    PLEXO_E2E_TELEGRAM_DELAY_MS: '500'
+    FINCHFETCH_E2E_TELEGRAM_DELAY_MS: '500'
   }
 })
 
@@ -77,37 +77,37 @@ async function socksProxy(): Promise<{
 }
 
 /** Every present network off in Settings, as saved explicitly. */
-async function allNetworksOff(plexo: PlexoApp): Promise<void> {
-  const interfaces = await plexo.api.listInterfaces()
+async function allNetworksOff(finchfetch: FinchFetchApp): Promise<void> {
+  const interfaces = await finchfetch.api.listInterfaces()
   expect(interfaces.length).toBeGreaterThan(0)
-  await plexo.api.updateSettings({
+  await finchfetch.api.updateSettings({
     networkPreferences: Object.fromEntries(interfaces.map((iface) => [iface.id, { off: true }]))
   })
 }
 
 test.describe('proxy on, all networks off @smoke', () => {
   test('an HTTP download starts with no network selected, through the proxy', async ({
-    plexo,
+    finchfetch,
     serve
   }) => {
     const origin = await serve({ size: 4 * BLOCK })
     const { targets, port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await finchfetch.api.updateSettings({
         proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
-      await allNetworksOff(plexo)
-      await plexo.start(origin.url(), origin.sha256, { networks: [] })
-      const done = await plexo.waitForHttpStatus('completed', 30_000)
+      await allNetworksOff(finchfetch)
+      await finchfetch.start(origin.url(), origin.sha256, { networks: [] })
+      const done = await finchfetch.waitForHttpStatus('completed', 30_000)
       expect(done.bytesDownloaded).toBe(4 * BLOCK)
       expect(targets.length).toBeGreaterThan(0)
       expect(new Set(targets).size).toBe(1)
 
       // Proxy off: the same start is refused again — direct needs a network on.
-      await plexo.api.updateSettings({
+      await finchfetch.api.updateSettings({
         proxy: { enabled: false, type: 'socks5', host: '127.0.0.1', port }
       })
-      await expect(plexo.start(origin.url(), origin.sha256, { networks: [] })).rejects.toThrow(
+      await expect(finchfetch.start(origin.url(), origin.sha256, { networks: [] })).rejects.toThrow(
         /Select at least one network/
       )
     } finally {
@@ -115,19 +115,19 @@ test.describe('proxy on, all networks off @smoke', () => {
     }
   })
 
-  test('a torrent still needs a network on, proxy or not', async ({ plexo }) => {
+  test('a torrent still needs a network on, proxy or not', async ({ finchfetch }) => {
     const { port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
+      await finchfetch.api.updateSettings({
         proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
-      await allNetworksOff(plexo)
+      await allNetworksOff(finchfetch)
       await expect(
-        plexo.api.startDownload({
+        finchfetch.api.startDownload({
           kind: 'torrent',
           infoHash: '0'.repeat(40),
           url: `magnet:?xt=urn:btih:${'0'.repeat(40)}`,
-          destinationDir: plexo.dirs.dest,
+          destinationDir: finchfetch.dirs.dest,
           suggestedFileName: 'nothing',
           totalBytes: 0,
           supportsRanges: true,
@@ -141,48 +141,50 @@ test.describe('proxy on, all networks off @smoke', () => {
     }
   })
 
-  test('switching every network off mid-download pauses only direct mode', async ({ plexo }) => {
+  test('switching every network off mid-download pauses only direct mode', async ({
+    finchfetch
+  }) => {
     const { port, close } = await socksProxy()
     const startClip = async (messageId: number, fileName: string): Promise<string> =>
-      plexo.api.startDownload({
+      finchfetch.api.startDownload({
         kind: 'telegram',
         messageId,
         mediaType: 'video',
         url: `telegram://saved-messages/${messageId}`,
-        destinationDir: plexo.dirs.dest,
+        destinationDir: finchfetch.dirs.dest,
         suggestedFileName: fileName,
         totalBytes: 3 * 1024 * 1024,
         supportsRanges: true,
-        interfaceIds: (await plexo.api.listInterfaces()).map((iface) => iface.id),
+        interfaceIds: (await finchfetch.api.listInterfaces()).map((iface) => iface.id),
         etag: null,
         lastModified: null
       })
     try {
       // Proxy on: all off in Settings, the running download keeps going.
-      await plexo.api.updateSettings({
+      await finchfetch.api.updateSettings({
         proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
       const proxied = await startClip(1, 'clip.mp4')
-      await plexo.waitUntil((state) => state.id === proxied && state.status === 'downloading')
-      await allNetworksOff(plexo)
-      const done = await plexo.waitUntil(
+      await finchfetch.waitUntil((state) => state.id === proxied && state.status === 'downloading')
+      await allNetworksOff(finchfetch)
+      const done = await finchfetch.waitUntil(
         (state) => state.id === proxied && state.status === 'completed',
         30_000
       )
       expect(done.status).toBe('completed')
 
       // Proxy off: the same switch pauses it, as before.
-      const interfaces = await plexo.api.listInterfaces()
-      await plexo.api.updateSettings({
+      const interfaces = await finchfetch.api.listInterfaces()
+      await finchfetch.api.updateSettings({
         proxy: { enabled: false, type: 'socks5', host: '127.0.0.1', port },
         networkPreferences: Object.fromEntries(
           interfaces.map((iface) => [iface.id, { off: false }])
         )
       })
       const direct = await startClip(3, 'flaky.zip')
-      await plexo.waitUntil((state) => state.id === direct && state.status === 'downloading')
-      await allNetworksOff(plexo)
-      const paused = await plexo.waitUntil(
+      await finchfetch.waitUntil((state) => state.id === direct && state.status === 'downloading')
+      await allNetworksOff(finchfetch)
+      const paused = await finchfetch.waitUntil(
         (state) => state.id === direct && state.status === 'paused',
         30_000
       )
@@ -192,48 +194,51 @@ test.describe('proxy on, all networks off @smoke', () => {
     }
   })
 
-  test('the Telegram dialog downloads with every network off, and only then', async ({ plexo }) => {
+  test('the Telegram dialog downloads with every network off, and only then', async ({
+    finchfetch
+  }) => {
     const { port, close } = await socksProxy()
     try {
-      await plexo.api.updateSettings({
-        destinationDir: plexo.dirs.dest,
+      await finchfetch.api.updateSettings({
+        destinationDir: finchfetch.dirs.dest,
         proxy: { enabled: true, type: 'socks5', host: '127.0.0.1', port }
       })
-      await allNetworksOff(plexo)
-      await plexo.relaunch()
+      await allNetworksOff(finchfetch)
+      await finchfetch.relaunch()
 
       const openSavedMessages = async (): Promise<void> => {
-        await plexo.page.getByRole('button', { name: 'Telegram' }).first().click()
-        if (await plexo.page.locator('#tg-api-id').isVisible()) {
-          await plexo.page.locator('#tg-api-id').fill('12345')
-          await plexo.page.locator('#tg-api-hash').fill('fake-hash')
-          await plexo.page.locator('#tg-phone').fill('+1 555 010 1234')
-          await plexo.page.getByRole('button', { name: 'Send code' }).click()
+        await finchfetch.page.getByRole('button', { name: 'Telegram' }).first().click()
+        if (await finchfetch.page.locator('#tg-api-id').isVisible()) {
+          await finchfetch.page.locator('#tg-api-id').fill('12345')
+          await finchfetch.page.locator('#tg-api-hash').fill('fake-hash')
+          await finchfetch.page.locator('#tg-phone').fill('+1 555 010 1234')
+          await finchfetch.page.getByRole('button', { name: 'Send code' }).click()
         }
-        await plexo.page.getByRole('group', { name: 'Saved Messages media' }).waitFor()
+        await finchfetch.page.getByRole('group', { name: 'Saved Messages media' }).waitFor()
       }
       await openSavedMessages()
-      await plexo.page.getByText('clip.mp4').click()
-      const download = plexo.page.getByRole('button', { name: /Download 1/ })
+      await finchfetch.page.getByText('clip.mp4').click()
+      const download = finchfetch.page.getByRole('button', { name: /Download 1/ })
       await expect(download).toBeEnabled()
-      await expect(plexo.page.getByText(/All networks are off/)).toHaveCount(0)
+      await expect(finchfetch.page.getByText(/All networks are off/)).toHaveCount(0)
       await download.click()
       await expect
         .poll(
-          async () => (await plexo.all()).filter((state) => state.status === 'completed').length,
+          async () =>
+            (await finchfetch.all()).filter((state) => state.status === 'completed').length,
           { timeout: 30_000 }
         )
         .toBe(1)
 
       // Proxy off, networks still all off: the dialog blocks again, saying why.
-      await plexo.api.updateSettings({
+      await finchfetch.api.updateSettings({
         proxy: { enabled: false, type: 'socks5', host: '127.0.0.1', port }
       })
-      await plexo.relaunch()
+      await finchfetch.relaunch()
       await openSavedMessages()
-      await plexo.page.getByText('flaky.zip').click()
-      await expect(plexo.page.getByText(/All networks are off/)).toBeVisible()
-      await expect(plexo.page.getByRole('button', { name: /Download 1/ })).toBeDisabled()
+      await finchfetch.page.getByText('flaky.zip').click()
+      await expect(finchfetch.page.getByText(/All networks are off/)).toBeVisible()
+      await expect(finchfetch.page.getByRole('button', { name: /Download 1/ })).toBeDisabled()
     } finally {
       await close()
     }

@@ -1,7 +1,8 @@
 name: Release
 
-# Pushing a version tag (git tag v1.0.0-rc.15 && git push origin v1.0.0-rc.15) builds every OS
-# and leaves a draft GitHub Release. Apps only see it once the draft is published.
+# Pushing a version tag (git tag v1.0.0 && git push origin v1.0.0) builds every OS
+# and leaves a draft GitHub Release for a maintainer to review and publish.
+# FinchFetch has no automatic updater, so no update-channel files are published.
 #
 # Run by hand (gh workflow run release.yml --ref <branch>) it's a dry run: the same builds, signed
 # the same way, and no release.
@@ -53,8 +54,8 @@ jobs:
       - name: Build app
         run: npm run build
 
-      # Without the certificate secrets the Mac build is unsigned, and can't update itself; without
-      # the API key ones it's signed but not notarized. electron-builder's own CSC_LINK import, as
+      # Without the certificate secrets the Mac build is unsigned; without the API key ones
+      # it's signed but not notarized. electron-builder's own CSC_LINK import, as
       # documented; it needs 26.16.1+, before which it unlocked its keychain with the wrong password
       # (electron-userland/electron-builder#10101). Exported on the Mac only: Windows would
       # otherwise try to sign with CSC_LINK too.
@@ -77,10 +78,10 @@ jobs:
             export APPLE_API_KEY="$RUNNER_TEMP/apple-api-key.p8"
           fi
           npx electron-builder ${{ matrix.target }} --publish never
-          # electron-builder builds unsigned, quietly, when it finds no identity; such a build could
-          # never install an update over a signed one.
+          # electron-builder builds unsigned, quietly, when it finds no identity; if signing was
+          # configured, prove the result really is signed before it can be released.
           if [ -n "$signed" ]; then
-            for app in "dist/mac/Plexo Babak.app" "dist/mac-arm64/Plexo Babak.app"; do
+            for app in "dist/mac/FinchFetch.app" "dist/mac-arm64/FinchFetch.app"; do
               codesign --verify --deep --strict "$app"
               # -dvv: plain -dv leaves the Authority lines out.
               codesign -dvv "$app" 2>&1 | grep "^Authority=Developer ID Application" > /dev/null
@@ -98,7 +99,6 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.tar.gz
-            dist/*.yml
             dist/*.blockmap
           if-no-files-found: error
 
@@ -121,7 +121,5 @@ jobs:
         run: |
           node scripts/release-notes.mjs "$TAG" > "$RUNNER_TEMP/notes.md"
           node scripts/release-notes.mjs "$TAG" --files > "$RUNNER_TEMP/files.txt"
-          # Not --prerelease, even for an rc: the app updates to the release GitHub marks Latest,
-          # and a pre-release never is (see src/main/updater.ts).
           xargs -d '\n' gh release create "$TAG" --draft --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" < "$RUNNER_TEMP/files.txt"

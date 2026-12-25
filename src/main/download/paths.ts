@@ -1,14 +1,10 @@
 import { app } from 'electron'
-import { existsSync } from 'node:fs'
 import { lstat, mkdir, open, rm, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { markSparse } from './sparseFile'
+import { LEGACY_STAGING_SUFFIX, STAGING_SUFFIX } from './staging'
 
 export function getDefaultDownloadsDir(): string {
-  // Plexo Babak: on Babak's Windows PC downloads belong in E:\twitter bot. Only the
-  // fallback changes — a folder the user picked (destinationDir/defaultDestinationDir
-  // in settings) still wins, and without an E: drive the system Downloads folder is used.
-  if (process.platform === 'win32' && existsSync('E:\\')) return 'E:\\twitter bot'
   return app.getPath('downloads')
 }
 
@@ -94,23 +90,25 @@ async function claimName(
 }
 
 /**
- * Claims a download by exclusively creating <final name>.plexo. The final name
- * itself does not appear until the file is complete. An existing partial file
- * also claims its corresponding final name, including after a restart.
+ * Claims a download by exclusively creating <final name>.finchfetch. The final name
+ * itself does not appear until the file is complete. An existing partial file —
+ * including one with the pre-FinchFetch suffix — also claims its corresponding
+ * final name, including after a restart.
  */
 export async function reserveDestinationPath(directory: string, fileName: string): Promise<string> {
   return claimName(
     directory,
     fileName,
-    { suffix: '.plexo', extension: true },
+    { suffix: STAGING_SUFFIX, extension: true },
     async (candidate) => {
-      const handle = await open(`${candidate}.plexo`, 'wx+')
+      if (await pathExists(`${candidate}${LEGACY_STAGING_SUFFIX}`)) return false
+      const handle = await open(`${candidate}${STAGING_SUFFIX}`, 'wx+')
       await handle.close()
       if (!(await pathExists(candidate))) {
-        await markSparse(`${candidate}.plexo`)
+        await markSparse(`${candidate}${STAGING_SUFFIX}`)
         return true
       }
-      await rm(`${candidate}.plexo`)
+      await rm(`${candidate}${STAGING_SUFFIX}`)
       return false
     }
   )

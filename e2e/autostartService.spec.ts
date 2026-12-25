@@ -11,8 +11,8 @@ test.describe('startup OS integration @smoke', () => {
   let dir: string
   let desktop: string
   test.beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'plexo-startup-service-'))
-    desktop = join(dir, 'plexo.desktop')
+    dir = await mkdtemp(join(tmpdir(), 'finchfetch-startup-service-'))
+    desktop = join(dir, 'finchfetch.desktop')
   })
   test.afterEach(() => rm(dir, { recursive: true, force: true }))
 
@@ -25,7 +25,7 @@ test.describe('startup OS integration @smoke', () => {
       platform,
       packaged,
       isolated: false,
-      executable: '/apps/Plexo.AppImage',
+      executable: '/apps/FinchFetch.AppImage',
       desktopPath: desktop,
       loginItems: loginItems ?? { get: () => ({ openAtLogin: false }), set: () => {} }
     })
@@ -48,8 +48,8 @@ test.describe('startup OS integration @smoke', () => {
         executableWillLaunchAtLogin: enabled,
         launchItems: [
           {
-            name: 'com.plexo.babak',
-            path: '/apps/Plexo.AppImage',
+            name: 'app.finchfetch.desktop',
+            path: '/apps/FinchFetch.AppImage',
             args: ['--custom'],
             enabled: false,
             scope: 'user'
@@ -129,7 +129,7 @@ test.describe('startup OS integration @smoke', () => {
         (patch) => startup.prepare(patch, previous)
       )
 
-    await expect(save()).rejects.toThrow('Approve Plexo in System Settings')
+    await expect(save()).rejects.toThrow('Approve FinchFetch in System Settings')
     expect(status).toBe('requires-approval')
     expect(writes).toEqual([{ openAtLogin: true }])
     expect(startup.state().openAtLogin).toBe(false)
@@ -175,8 +175,8 @@ test.describe('startup OS integration @smoke', () => {
         executableWillLaunchAtLogin: true,
         launchItems: [
           {
-            name: 'com.plexo.babak',
-            path: '/APPS/PLEXO.APPIMAGE',
+            name: 'app.finchfetch.desktop',
+            path: '/APPS/FINCHFETCH.APPIMAGE',
             args,
             enabled: true,
             scope: 'user'
@@ -205,7 +205,7 @@ test.describe('startup OS integration @smoke', () => {
 
   test('a development launch and save cannot overwrite an installed startup entry', async () => {
     const original =
-      '[Desktop Entry]\nType=Application\nExec="/installed/Plexo.AppImage" --hidden\n'
+      '[Desktop Entry]\nType=Application\nExec="/installed/FinchFetch.AppImage" --hidden\n'
     await writeFile(desktop, original)
     const startup = service('linux', undefined, false)
     startup.syncOnStartup({ startMinimized: true })
@@ -215,30 +215,30 @@ test.describe('startup OS integration @smoke', () => {
 
   test('update-on-quit repairs the path synchronously without relaunching and preserves disabled state', async () => {
     const original =
-      '[Desktop Entry]\nType=Application\nExec="/apps/Plexo.AppImage" --hidden --custom\nHidden=true\nOnlyShowIn=KDE;\n'
+      '[Desktop Entry]\nType=Application\nExec="/apps/FinchFetch.AppImage" --hidden --custom\nHidden=true\nOnlyShowIn=KDE;\n'
     await writeFile(desktop, original)
     const updater = new EventEmitter()
     service('linux').watchUpdates(updater)
-    updater.emit('appimage-filename-updated', '/apps/Plexo-1.1.0.AppImage')
+    updater.emit('appimage-filename-updated', '/apps/FinchFetch-1.1.0.AppImage')
     expect(readFileSync(desktop, 'utf8')).toBe(
-      original.replace('/apps/Plexo.AppImage', '/apps/Plexo-1.1.0.AppImage')
+      original.replace('/apps/FinchFetch.AppImage', '/apps/FinchFetch-1.1.0.AppImage')
     )
   })
 
   test('update repair does not create startup or replace a different installation', async () => {
     const updater = new EventEmitter()
     service('linux').watchUpdates(updater)
-    updater.emit('appimage-filename-updated', '/apps/Plexo-1.1.0.AppImage')
+    updater.emit('appimage-filename-updated', '/apps/FinchFetch-1.1.0.AppImage')
     await expect(readFile(desktop)).rejects.toMatchObject({ code: 'ENOENT' })
-    const original = '[Desktop Entry]\nType=Application\nExec="/other/Plexo.AppImage"\n'
+    const original = '[Desktop Entry]\nType=Application\nExec="/other/FinchFetch.AppImage"\n'
     await writeFile(desktop, original)
-    updater.emit('appimage-filename-updated', '/apps/Plexo-1.1.0.AppImage')
+    updater.emit('appimage-filename-updated', '/apps/FinchFetch-1.1.0.AppImage')
     expect(await readFile(desktop, 'utf8')).toBe(original)
   })
 
   test('changing only minimized preserves externally configured Linux startup and rollback restores its bytes', async () => {
     const original =
-      '[Desktop Entry]\nType=Application\nExec="/apps/Plexo.AppImage" --custom\nOnlyShowIn=KDE;\n'
+      '[Desktop Entry]\nType=Application\nExec="/apps/FinchFetch.AppImage" --custom\nOnlyShowIn=KDE;\n'
     await writeFile(desktop, original)
     const rollback = await service('linux').prepare({ startMinimized: true })
     expect(await readFile(desktop, 'utf8')).toContain('--custom --minimized')

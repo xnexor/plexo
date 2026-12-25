@@ -31,14 +31,16 @@ jobs:
                 'Direct link': 'area: download-engine',
                 'Torrent / magnet': 'area: torrent',
                 'Captured by the browser extension': 'area: browser-extension',
-                'NZB / Usenet': 'area: usenet'
+                'NZB / Usenet': 'area: usenet',
+                'Telegram Saved Messages': 'area: telegram'
               },
-              'Which part of Plexo is this about?': {
+              'Which part of FinchFetch is this about?': {
                 'Using several networks together': 'area: networking',
                 'Downloading files (links, speed, resume)': 'area: download-engine',
                 'Torrents and magnet links': 'area: torrent',
                 'NZB / Usenet': 'area: usenet',
                 'Browser extension': 'area: browser-extension',
+                'Telegram Saved Messages': 'area: telegram',
                 'Installing and updating': 'area: install',
                 "The app's screens and settings": 'area: ui',
                 'A new kind of download (FTP, video sites, …)': 'area: new-source'

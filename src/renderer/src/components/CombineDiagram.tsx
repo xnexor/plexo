@@ -127,7 +127,7 @@ export function CombineDiagram({
               style={
                 style.seconds !== undefined
                   ? {
-                      animationName: 'plexo-dash',
+                      animationName: 'finchfetch-dash',
                       animationDuration: `${style.seconds}s`,
                       animationTimingFunction: 'linear',
                       animationIterationCount: 'infinite'
@@ -146,7 +146,7 @@ export function CombineDiagram({
             pathLength={1}
             strokeDasharray="1 1"
             data-testid="combine-draw-in"
-            style={{ animation: 'plexo-draw-in 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards' }}
+            style={{ animation: 'finchfetch-draw-in 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards' }}
           />
         )}
         <path
@@ -185,7 +185,7 @@ export function CombineDiagram({
           style={{
             transformBox: 'fill-box',
             transformOrigin: 'center',
-            animation: 'plexo-pulse 800ms ease-out forwards'
+            animation: 'finchfetch-pulse 800ms ease-out forwards'
           }}
         />
       )}

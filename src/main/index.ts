@@ -26,6 +26,7 @@ import {
 import { initMainI18n, tMain } from './i18n'
 import { refreshUpdateMenus, startUpdater } from './updater'
 import { testKnobs } from './testKnobs'
+import { migrateLegacyUserData } from './userDataMigration'
 import type { AppSettings } from '../shared/types'
 import type { DownloadManager } from './download/downloadManager'
 
@@ -34,16 +35,29 @@ import { observeExit, reportFailure, setReporting } from './reporting'
 // In dev mode the app runs as the raw `electron` binary, which otherwise shows "Electron" in
 // the Dock tooltip/menu bar — must be set before the app is ready. Packaged builds already get
 // this from electron-builder's productName, but setting it here keeps dev and packaged in sync.
-app.setName('Plexo Babak')
+app.setName('FinchFetch')
 // Windows identifies toasts (and routes their clicks) by AppUserModelID, matching the
 // installed shortcut's: set it before the app is ready, not after. In dev the toolkit
 // substitutes the Electron executable's path, which is what dev toasts are attributed to.
-electronApp.setAppUserModelId('com.plexo.babak')
+electronApp.setAppUserModelId('app.finchfetch.desktop')
 
-// Each e2e test runs against its own throwaway userData folder (downloads, manifests, settings).
-if (testKnobs.userDataDir) app.setPath('userData', testKnobs.userDataDir)
+if (testKnobs.userDataDir) {
+  // Each e2e test runs against its own throwaway userData folder (downloads, manifests, settings).
+  app.setPath('userData', testKnobs.userDataDir)
+} else {
+  // First FinchFetch launch after the rename: copy the pre-rename app-data
+  // folder (settings, session, history, queue, permanent ledger) across once.
+  // The old folder is left untouched; see userDataMigration.ts.
+  const userDataDir = join(app.getPath('appData'), 'FinchFetch')
+  try {
+    migrateLegacyUserData(app.getPath('appData'), userDataDir)
+  } catch (error) {
+    console.error('[finchfetch] could not migrate legacy app data', error)
+  }
+  app.setPath('userData', userDataDir)
+}
 
-// One Plexo at a time (per userData folder, so parallel e2e runs each have their own): a second
+// One FinchFetch at a time (per userData folder, so parallel e2e runs each have their own): a second
 // launch — a magnet link clicked, a .torrent opened — hands its link to the first and exits.
 if (!app.requestSingleInstanceLock()) app.exit(0)
 
@@ -75,7 +89,7 @@ function refreshTrayMenu(): void {
 function ensureTray(): Tray {
   if (tray && !tray.isDestroyed()) return tray
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 16, height: 16 }))
-  tray.setToolTip('Plexo Babak')
+  tray.setToolTip('FinchFetch')
   tray.on('click', () => bringForward(ensureWindow()))
   tray.on('double-click', () => bringForward(ensureWindow()))
   tray.setContextMenu(buildTrayMenu())
@@ -96,7 +110,7 @@ function offer(candidate: string): void {
   offerLink({ url: link }, app.isReady() ? ensureWindow() : null)
 }
 
-// A plexo:// link from the browser extension arrives here too, with no link in it.
+// A finchfetch:// link from the browser extension arrives here too, with no link in it.
 app.on('second-instance', (_event, argv) => {
   const link = linkFromArgs(argv)
   if (link) return offer(link)
@@ -143,7 +157,7 @@ function createWindow(startMinimized = false): void {
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
-    title: 'Plexo Babak',
+    title: 'FinchFetch',
     // Matches the renderer's dark-mode background so a live window resize
     // (which briefly exposes the raw window background) doesn't flash white.
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
@@ -256,17 +270,17 @@ app.whenReady().then(async () => {
   // A failed move keeps the old file, to retry next launch — it must never stop the window opening.
   await migrateLegacyNetworkPreferences().catch((error) => {
     reportFailure('preferences', error)
-    console.error('[plexo] failed to migrate network-preferences.json', error)
+    console.error('[finchfetch] failed to migrate network-preferences.json', error)
   })
   // Proxy passwords an older version saved in the clear. Failing, they stay as they were, to be
   // sealed by the next save or launch.
   await sealProxyPasswords().catch((error) =>
-    console.error('[plexo] failed to seal proxy passwords', error)
+    console.error('[finchfetch] failed to seal proxy passwords', error)
   )
 
-  // The macOS About window (Plexo › About Plexo); its copyright comes from electron-builder.yml.
+  // The macOS About window (FinchFetch › About FinchFetch); its copyright comes from electron-builder.yml.
   app.setAboutPanelOptions({
-    credits: 'Personal fork of Plexo by Anmol Kapil (MIT).'
+    credits: 'Based on Plexo by Anmol Kapil (MIT).'
   })
 
   // Applied before the window is created so the initial background/icon already match —
@@ -290,11 +304,11 @@ app.whenReady().then(async () => {
     offer: (link) => offerLink(link, ensureWindow())
   }).catch((error) => {
     reportFailure('bridge', error)
-    console.error('[plexo] browser bridge failed to start', error)
+    console.error('[finchfetch] browser bridge failed to start', error)
   })
-  // Unlike magnet:, plexo:// is Plexo's own, so registering it takes nothing from another app. A
+  // Unlike magnet:, finchfetch:// is FinchFetch's own, so registering it takes nothing from another app. A
   // development build has no fixed path to register.
-  if (app.isPackaged) app.setAsDefaultProtocolClient('plexo-babak')
+  if (app.isPackaged) app.setAsDefaultProtocolClient('finchfetch')
 
   nativeTheme.on('updated', () => {
     mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff')

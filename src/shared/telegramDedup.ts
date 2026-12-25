@@ -18,7 +18,7 @@ export interface TelegramIdentity {
   fileName: string
   totalBytes: number
   bytesDownloaded?: number
-  /** A `.plexo` staging file in the destination: its name is taken at any size. */
+  /** A staging file in the destination: its name is taken at any size. */
   unfinished?: boolean
 }
 
@@ -51,37 +51,88 @@ function itemIdentity(item: TelegramMediaItem): TelegramIdentity {
   }
 }
 
+export interface TelegramMediaPartition {
+  /** Undownloaded items, repeat copies within the list itself hidden. */
+  newItems: TelegramMediaItem[]
+  /** Message ids already downloaded (or unfinished in the destination). */
+  downloadedIds: Set<number>
+}
+
+/**
+ * Classifies Saved Messages items against everything already known — history,
+ * the running queue and the permanent ledger — in one pass, however many
+ * pages the scan feeds it. The known identities are indexed once; each item
+ * is then checked against that index and against the items already seen, so
+ * scanning a large Saved Messages stays linear instead of re-checking the
+ * whole list after every page.
+ *
+ * This is only the dialog's view: the download manager refuses duplicates
+ * again at start, against history, its permanent download ledger and the
+ * destination folder, so a stale list can never queue a second copy. The list
+ * is fed the ledger too — seeded from history and the destination folder
+ * before it loads, and never pruned when a file or its whole folder moves
+ * away — so a file downloaded before the ledger existed, fallen out of the
+ * capped history, or deleted since is not offered as new in the first place.
+ */
+export class TelegramMediaClassifier {
+  private readonly taken = new Set<string>()
+  private readonly unfinishedNames = new Set<string>()
+  private readonly seen = new Set<string>()
+  readonly newItems: TelegramMediaItem[] = []
+  readonly downloadedIds = new Set<number>()
+
+  constructor(entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]) {
+    for (const entry of entries) {
+      if (entry.kind !== 'telegram') continue
+      for (const key of telegramIdentityKeys(entry)) this.taken.add(key)
+      if ('unfinished' in entry && entry.unfinished) {
+        this.unfinishedNames.add(canonicalName(entry.fileName))
+      }
+    }
+  }
+
+  /** Feeds one page (or any batch) of items; returns how many were new. */
+  add(items: readonly TelegramMediaItem[]): number {
+    let added = 0
+    for (const item of items) {
+      const keys = telegramIdentityKeys(itemIdentity(item))
+      if (
+        this.unfinishedNames.has(canonicalName(item.fileName)) ||
+        keys.some((key) => this.taken.has(key))
+      ) {
+        this.downloadedIds.add(item.messageId)
+        continue
+      }
+      if (keys.some((key) => this.seen.has(key))) continue
+      for (const key of keys) this.seen.add(key)
+      this.newItems.push(item)
+      added += 1
+    }
+    return added
+  }
+
+  partition(): TelegramMediaPartition {
+    return { newItems: this.newItems, downloadedIds: this.downloadedIds }
+  }
+}
+
+export function partitionTelegramMediaItems(
+  items: TelegramMediaItem[],
+  entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
+): TelegramMediaPartition {
+  const classifier = new TelegramMediaClassifier(entries)
+  classifier.add(items)
+  return classifier.partition()
+}
+
 /** The items still needing a download: anything already downloading or finished — by file
  * id, by message, or by the same file name and size forwarded again — and repeat copies
- * within the list itself are hidden. This one predicate both renders the list and tells
- * auto-paging when it has reached undownloaded media. It is only the dialog's view: the
- * download manager refuses duplicates again at start, against history, its permanent
- * download ledger and the destination folder, so a stale list can never queue a second
- * copy. The list is fed the ledger too — seeded from history and the destination
- * folder before it loads, and never pruned when a file or its whole folder moves
- * away — so a file downloaded before the ledger existed, fallen out of the capped
- * history, or deleted since is not offered as new in the first place. */
+ * within the list itself are hidden. */
 export function newTelegramMediaItems(
   items: TelegramMediaItem[],
   entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
 ): TelegramMediaItem[] {
-  const taken = new Set<string>()
-  const unfinishedNames = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind !== 'telegram') continue
-    for (const key of telegramIdentityKeys(entry)) taken.add(key)
-    if ('unfinished' in entry && entry.unfinished) {
-      unfinishedNames.add(canonicalName(entry.fileName))
-    }
-  }
-  const seen = new Set<string>()
-  return items.filter((item) => {
-    if (unfinishedNames.has(canonicalName(item.fileName))) return false
-    const keys = telegramIdentityKeys(itemIdentity(item))
-    if (keys.some((key) => taken.has(key) || seen.has(key))) return false
-    for (const key of keys) seen.add(key)
-    return true
-  })
+  return partitionTelegramMediaItems(items, entries).newItems
 }
 
 /** The items already downloaded (or unfinished in the destination), by the same
@@ -92,18 +143,6 @@ export function downloadedTelegramMediaItems(
   items: TelegramMediaItem[],
   entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
 ): TelegramMediaItem[] {
-  const taken = new Set<string>()
-  const unfinishedNames = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind !== 'telegram') continue
-    for (const key of telegramIdentityKeys(entry)) taken.add(key)
-    if ('unfinished' in entry && entry.unfinished) {
-      unfinishedNames.add(canonicalName(entry.fileName))
-    }
-  }
-  return items.filter(
-    (item) =>
-      unfinishedNames.has(canonicalName(item.fileName)) ||
-      telegramIdentityKeys(itemIdentity(item)).some((key) => taken.has(key))
-  )
+  const { downloadedIds } = partitionTelegramMediaItems(items, entries)
+  return items.filter((item) => downloadedIds.has(item.messageId))
 }

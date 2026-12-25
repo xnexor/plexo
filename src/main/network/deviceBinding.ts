@@ -61,7 +61,7 @@ function windowsSocketFactory(): OpenSocket {
   const lastError = ws.func('int __stdcall WSAGetLastError()')
   const toLuid = ip.func('uint32_t __stdcall ConvertInterfaceAliasToLuid(const char16_t *, void *)')
   const toIndex = ip.func('uint32_t __stdcall ConvertInterfaceLuidToIndex(const void *, void *)')
-  // shortcut: process.binding('tcp_wrap') is internal (DEP0111, docs-only); if a future Electron drops it, the support probe fails and Plexo falls back to localAddress
+  // shortcut: process.binding('tcp_wrap') is internal (DEP0111, docs-only); if a future Electron drops it, the support probe fails and FinchFetch falls back to localAddress
   const { TCP, constants } = (
     process as NodeJS.Process & {
       binding(name: 'tcp_wrap'): {

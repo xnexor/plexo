@@ -8,7 +8,7 @@ test.describe('startup settings commit failures @smoke', () => {
   let dir: string
   let settings: string
   test.beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'plexo-settings-commit-'))
+    dir = await mkdtemp(join(tmpdir(), 'finchfetch-settings-commit-'))
     settings = join(dir, 'app-settings.json')
     await writeFile(settings, JSON.stringify({ downloadsAtOnce: 2 }))
   })

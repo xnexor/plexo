@@ -32,7 +32,7 @@ interface AppStore {
   interfacesError: string | null
   /** User customizations (name/color) per network interface id — persisted in the main process. */
   networkPreferences: NetworkPreferences
-  /** A proxy password typed is kept only until Plexo quits: there's no keychain to seal it with. */
+  /** A proxy password typed is kept only until FinchFetch quits: there's no keychain to seal it with. */
   noKeychain: boolean
 
   /** Persisted in the main process alongside nativeTheme.themeSource. */
@@ -125,18 +125,18 @@ interface AppStore {
   setDefaultDestinationDir: (dir?: string) => void
   openAtLogin: boolean
   startMinimized: boolean
-  /** Persisted — download notifications; off unless turned on (babak.13). */
+  /** Persisted — download notifications; off unless turned on (an earlier build). */
   downloadNotifications: boolean
 }
 
 // Settings saved by the main process, read once before the first paint (see InitialState).
-const initial = window.plexo.initialState
+const initial = window.finchFetch.initialState
 
 /** Every setting changes optimistically: the store is updated first so the UI feels instant,
  * then this saves it. The store stays the source of truth either way — a failed save just means
  * the change isn't remembered next launch. */
 function persist(patch: AppSettings): void {
-  window.plexo.updateSettings(patch).catch(() => {})
+  window.finchFetch.updateSettings(patch).catch(() => {})
 }
 
 /** A proxy as the window keeps it once saved: whether it has a password, not the password. None
@@ -204,7 +204,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (get().interfacesStatus !== 'ready') set({ interfacesStatus: 'loading' })
     set({ interfacesError: null })
     try {
-      get().receiveInterfaces(await window.plexo.listInterfaces())
+      get().receiveInterfaces(await window.finchFetch.listInterfaces())
     } catch (error) {
       set({
         interfacesStatus: 'error',
@@ -287,7 +287,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   receiveLinks: async () => {
     // main lists every link still waiting, so a window that was closed or reloaded gets them back.
-    const pending = await window.plexo.pendingLinks().catch(() => [])
+    const pending = await window.finchFetch.pendingLinks().catch(() => [])
     const known = new Set(get().links.map((link) => link.id))
     const arrived = pending.filter((link) => !known.has(link.id) && !letGo.has(link.id))
     if (arrived.length === 0) return
@@ -315,7 +315,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!links.some((link) => link.id === id)) return
     letGo.add(id)
     // Started, main has already forgotten its sign-in.
-    if (!started) void window.plexo.dismissLink(id).catch(() => {})
+    if (!started) void window.finchFetch.dismissLink(id).catch(() => {})
     set({
       links: links.filter((link) => link.id !== id),
       ...(shownId === id && { shownId: null })

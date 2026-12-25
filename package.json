@@ -1,9 +1,9 @@
 {
-  "name": "plexo-babak",
-  "version": "1.0.0-babak.22",
-  "description": "Plexo Babak — personal fork: one proxy route for Telegram and link downloads, many links at once, no crash reporting, no automatic updates",
+  "name": "finchfetch",
+  "version": "1.0.0",
+  "description": "FinchFetch — a desktop download manager with Telegram Saved Messages, a permanent download ledger and a one-at-a-time queue",
   "main": "./out/main/index.js",
-  "author": "Anmol Kapil",
+  "author": "FinchFetch contributors",
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -85,5 +85,6 @@
     "fsevents@2.3.3": true,
     "koffi@2.16.3": true,
     "node-datachannel@0.32.3": true
-  }
+  },
+  "license": "MIT"
 }

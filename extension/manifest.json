@@ -1,10 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Download with Plexo",
-  "short_name": "Plexo",
+  "name": "Download with FinchFetch",
+  "short_name": "FinchFetch",
   "version": "1.0.0",
-  "description": "Send downloads from your browser to Plexo Download Manager.",
-  "homepage_url": "https://getplexo.app",
+  "description": "Send downloads from your browser to FinchFetch Download Manager.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -12,14 +11,17 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Plexo",
+    "default_title": "FinchFetch",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
     }
   },
-  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "permissions": ["alarms", "downloads", "contextMenus", "cookies", "storage", "tabs"],
   "host_permissions": ["<all_urls>"]
 }

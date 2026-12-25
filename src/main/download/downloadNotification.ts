@@ -15,7 +15,7 @@ export interface DownloadNotification {
    * notification is made, so the click never depends on the download still being in
    * the runtime list or history by the time it comes. */
   revealPath?: string
-  /** Shown when the file (or its folder) can't be revealed: a click on it opens Plexo. */
+  /** Shown when the file (or its folder) can't be revealed: a click on it opens FinchFetch. */
   revealFailedTitle?: string
   revealFailedBody?: string
 }
@@ -130,8 +130,8 @@ export class DownloadNotifier {
 }
 
 /** The `explorer.exe` argument that opens a file's folder with the file selected.
- * Electron's shell.showItemInFolder selects the file when Plexo is in the foreground
- * (the Finished menu), but from a toast click — Plexo minimised, in the background —
+ * Electron's shell.showItemInFolder selects the file when FinchFetch is in the foreground
+ * (the Finished menu), but from a toast click — FinchFetch minimised, in the background —
  * Windows opens the folder and drops the selection. Asking Explorer itself with
  * /select keeps the selection either way. The path is quoted so spaces and commas in
  * it survive Explorer's own parsing; a Windows file name cannot contain a quote. */

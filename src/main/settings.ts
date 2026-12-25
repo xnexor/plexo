@@ -36,14 +36,14 @@ const VALID_PROXY_TYPES: readonly ProxyType[] = ['http', 'https', 'socks4', 'soc
 type SavedProxy = ProxyConfig & { sealedPassword?: string }
 
 /** Proxy passwords by network id, when this computer has no keychain to seal them with: kept
- * until Plexo quits rather than written in the clear. */
+ * until FinchFetch quits rather than written in the clear. */
 const inMemory = new Map<string, string>()
 
 /** The inMemory key for the one global proxy's password. */
 const GLOBAL_PROXY_ID = '__global_proxy__'
 
-/** The proxy route when nothing is saved: on, at v2rayN's local inbound. The e2e
- * suite turns the default off (no v2rayN there); a packaged build ignores that. */
+/** The proxy route when nothing is saved: off, with a local SOCKS5 endpoint ready to edit. The e2e
+ * suite can force the default on for proxy tests. */
 export function defaultProxy(): ProxyConfig {
   return { ...DEFAULT_PROXY, enabled: testKnobs.proxyDefaultEnabled }
 }

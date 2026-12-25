@@ -13,10 +13,10 @@ const SIZE = 24 * BLOCK
 
 /** The destination picker and "Reveal in Finder" go through native OS UI — replace both. */
 async function stubNativeUi(
-  plexo: import('./fixtures').PlexoApp,
+  finchfetch: import('./fixtures').FinchFetchApp,
   destination: string
 ): Promise<void> {
-  await plexo.evaluateMain(({ dialog, shell }, dest) => {
+  await finchfetch.evaluateMain(({ dialog, shell }, dest) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dest] })) as never
     const revealed: string[] = []
     ;(globalThis as Record<string, unknown>).__revealed = revealed
@@ -25,31 +25,31 @@ async function stubNativeUi(
 }
 
 test('Show in Finder on a download in progress shows its staging file', async ({
-  plexo,
+  finchfetch,
   serve,
   dirs
 }) => {
   const origin = await serve({ size: SIZE })
-  await stubNativeUi(plexo, dirs.dest)
+  await stubNativeUi(finchfetch, dirs.dest)
   const reached = origin.hold(6 * BLOCK)
-  const id = await plexo.start(origin.url(), origin.sha256)
+  const id = await finchfetch.start(origin.url(), origin.sha256)
   await reached
-  const { destinationPath } = (await plexo.api.listDownloads()).find(
+  const { destinationPath } = (await finchfetch.api.listDownloads()).find(
     (entry) => entry.state.id === id
   )!.state
-  // The final file isn't there yet: what's on disk is `<name>.plexo`.
-  expect(await plexo.api.revealDownload(id)).toBe(true)
+  // The final file isn't there yet: what's on disk is `<name>.finchfetch`.
+  expect(await finchfetch.api.revealDownload(id)).toBe(true)
   expect(
-    await plexo.evaluateMain(() => (globalThis as Record<string, unknown>).__revealed, null)
-  ).toEqual([`${destinationPath}.plexo`])
+    await finchfetch.evaluateMain(() => (globalThis as Record<string, unknown>).__revealed, null)
+  ).toEqual([`${destinationPath}.finchfetch`])
   origin.release()
 })
 
 test.describe('a torrent through the UI', () => {
   // This journey inspects a peer row, not network reassignment. Keep one network stable;
   // routing across networks and globally unique peer IDs are checked by torrent specs/invariants.
-  test.use({ appEnv: { PLEXO_E2E_INTERFACES: interfacesEnv({ a: NETWORKS.a }) } })
-  test('choose its files, watch its peers, finish', async ({ plexo, dirs }) => {
+  test.use({ appEnv: { FINCHFETCH_E2E_INTERFACES: interfacesEnv({ a: NETWORKS.a }) } })
+  test('choose its files, watch its peers, finish', async ({ finchfetch, dirs }) => {
     const swarm = await new Swarm().start()
     try {
       const files = ['a.bin', 'b.bin', 'c.bin'].map((name, index) =>
@@ -59,14 +59,14 @@ test.describe('a torrent through the UI', () => {
       const options = { folder: 'Trio', pieceLength: 64 * 1024, uploadLimit: 200 * 1024 }
       await swarm.seed(files, options)
       const torrent = await swarm.seed(files, options)
-      await stubNativeUi(plexo, dirs.dest)
-      const page = plexo.page
+      await stubNativeUi(finchfetch, dirs.dest)
+      const page = finchfetch.page
 
-      const link = await plexo.newDownload()
+      const link = await finchfetch.newDownload()
       await page.getByRole('button', { name: 'Change' }).click()
       await link.fill(await torrentFileOnDisk(torrent))
       await page.getByRole('checkbox', { name: /b\.bin/ }).click()
-      await plexo.expectNextDownload(
+      await finchfetch.expectNextDownload(
         treeSha(
           [files[0], files[2]].map((data) => ({ path: (data as { name?: string }).name!, data }))
         )
@@ -133,7 +133,7 @@ test.describe('a torrent through the UI', () => {
   })
 
   test('choose its files from the folder tree, before it starts and as it runs', async ({
-    plexo,
+    finchfetch,
     dirs
   }) => {
     // The throttled seeders below need longer than the default to finish the readme.
@@ -148,15 +148,15 @@ test.describe('a torrent through the UI', () => {
       await swarm.seed(files, options)
       const torrentPath = await torrentFileOnDisk(await swarm.seed(files, options))
       // Main is sent indexes in the torrent's own order, which needn't be the order seeded.
-      const probe = await plexo.api.probeUrl(torrentPath)
+      const probe = await finchfetch.api.probeUrl(torrentPath)
       if (probe.kind !== 'torrent') throw new Error('Expected torrent metadata')
       const order = probe.torrent.files.map((file) => file.path.split(/[\\/]/).slice(1).join('/'))
       const indexesOf = (...wanted: string[]): number[] =>
         wanted.map((name) => order.indexOf(name)).sort((a, b) => a - b)
-      await stubNativeUi(plexo, dirs.dest)
-      const page = plexo.page
+      await stubNativeUi(finchfetch, dirs.dest)
+      const page = finchfetch.page
 
-      const link = await plexo.newDownload()
+      const link = await finchfetch.newDownload()
       await page.getByRole('button', { name: 'Change' }).click()
       await link.fill(torrentPath)
       const tree = page.getByRole('group', { name: 'Files' })
@@ -189,16 +189,16 @@ test.describe('a torrent through the UI', () => {
 
       // Season 1 left out, then Season 2 too once it runs: only the readme is published.
       await tree.getByText('Season 1', { exact: true }).click()
-      await plexo.expectNextDownload(treeSha([{ path: 'readme.txt', data: files[3] }]))
+      await finchfetch.expectNextDownload(treeSha([{ path: 'readme.txt', data: files[3] }]))
       await download.click()
-      const started = expectTorrent(await plexo.waitUntil((state) => state.kind === 'torrent'))
+      const started = expectTorrent(await finchfetch.waitUntil((state) => state.kind === 'torrent'))
       expect(started.files.selected).toEqual(indexesOf('Season 2/c.bin', 'readme.txt'))
 
       await page.getByRole('button', { name: /^2 of 4 files/ }).click()
       const running = page.getByRole('group', { name: 'Files' })
       const runningBox = (name: string | RegExp): Locator => running.getByRole('checkbox', { name })
       const selected = async (): Promise<number[] | undefined> =>
-        (await plexo.currentTorrent())?.files.selected
+        (await finchfetch.currentTorrent())?.files.selected
 
       // None would leave nothing: refused, and nothing is sent.
       await running.getByRole('button', { name: 'None', exact: true }).click()
@@ -208,7 +208,7 @@ test.describe('a torrent through the UI', () => {
       // All asks for every file; then each season's name drops its folder, one change at a time.
       await running.getByRole('button', { name: 'All', exact: true }).click()
       await expect(runningBox(/^a\.bin/)).toBeChecked()
-      await expect.poll(async () => (await plexo.currentTorrent())?.files.chosen).toBe(4)
+      await expect.poll(async () => (await finchfetch.currentTorrent())?.files.chosen).toBe(4)
       await running.getByText('Season 1', { exact: true }).click()
       await expect(runningBox(/^a\.bin/)).not.toBeChecked()
       await expect.poll(selected).toEqual(indexesOf('Season 2/c.bin', 'readme.txt'))
@@ -216,7 +216,7 @@ test.describe('a torrent through the UI', () => {
       await expect(runningBox(/^c\.bin/)).not.toBeChecked()
       await expect.poll(selected).toEqual(indexesOf('readme.txt'))
 
-      const done = await plexo.waitForTorrentStatus('completed', 60_000)
+      const done = await finchfetch.waitForTorrentStatus('completed', 60_000)
       expect(done.files).toEqual({ chosen: 1, total: 4, selected: indexesOf('readme.txt') })
     } finally {
       await swarm.stop()
@@ -226,10 +226,10 @@ test.describe('a torrent through the UI', () => {
 
 test.describe('UI journeys @smoke', () => {
   test('minimum window keeps download controls and a network row in view', async ({
-    plexo,
+    finchfetch,
     serve
   }) => {
-    const minimum = await plexo.evaluateMain(({ BrowserWindow }) => {
+    const minimum = await finchfetch.evaluateMain(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0]
       const [width, height] = window.getMinimumSize()
       window.setSize(width, height)
@@ -239,9 +239,9 @@ test.describe('UI journeys @smoke', () => {
     expect(minimum.size).toEqual(minimum.minimum)
     const origin = await serve({ size: SIZE })
     const reached = origin.hold(0)
-    await plexo.start(origin.url(), origin.sha256)
+    await finchfetch.start(origin.url(), origin.sha256)
     await reached
-    const page = plexo.page
+    const page = finchfetch.page
     await page.getByRole('button', { name: 'Open test.bin', exact: true }).click()
     // An empty bar is still a progress indicator: its track and accessible value must exist
     // before the server sends the first byte.
@@ -268,22 +268,22 @@ test.describe('UI journeys @smoke', () => {
     })
     origin.release()
     await page.getByRole('button', { name: 'Resume', exact: true }).click()
-    await plexo.waitForHttpStatus('completed')
+    await finchfetch.waitForHttpStatus('completed')
     await expect(page.getByRole('button', { name: /Show in (Finder|folder)/ })).toBeInViewport({
       ratio: 1
     })
   })
 
   test('paste a link, start, pause, resume, finish, reveal the file', async ({
-    plexo,
+    finchfetch,
     serve,
     dirs
   }) => {
     const origin = await serve({ size: SIZE })
-    await stubNativeUi(plexo, dirs.dest)
-    const page = plexo.page
+    await stubNativeUi(finchfetch, dirs.dest)
+    const page = finchfetch.page
 
-    const link = await plexo.newDownload()
+    const link = await finchfetch.newDownload()
     await page.getByRole('button', { name: 'Change' }).click()
     await link.fill(origin.url())
     const start = page.getByRole('button', { name: 'Download' })
@@ -291,11 +291,11 @@ test.describe('UI journeys @smoke', () => {
     await page.getByRole('group', { name: 'Streams' }).getByRole('button', { name: '8' }).click()
 
     const reached = origin.hold(6 * BLOCK)
-    await plexo.expectNextDownload(origin.sha256)
+    await finchfetch.expectNextDownload(origin.sha256)
     await start.click()
     await reached
     // The streams picked in the dialog reach the download.
-    const { id } = (await plexo.current())!
+    const { id } = (await finchfetch.current())!
     const manifestPath = join(dirs.userData, 'downloads', id, 'manifest.json')
     await expect
       .poll(async () => JSON.parse(await readFile(manifestPath, 'utf-8')).requestPayload)
@@ -315,23 +315,23 @@ test.describe('UI journeys @smoke', () => {
     await expect(page.getByText('Streams', { exact: true })).toBeVisible()
     await expect(page.getByText(/^written in \d+ chunks/)).toBeVisible()
     await reveal.click()
-    const { destinationPath } = (await plexo.current())!
+    const { destinationPath } = (await finchfetch.current())!
     await expect
       .poll(() =>
-        plexo.evaluateMain(() => (globalThis as Record<string, unknown>).__revealed, null)
+        finchfetch.evaluateMain(() => (globalThis as Record<string, unknown>).__revealed, null)
       )
       .toEqual([destinationPath])
   })
 
   test('delete through the confirmation dialog, then download it again', async ({
-    plexo,
+    finchfetch,
     serve,
     dirs
   }) => {
     const origin = await serve({ size: SIZE })
-    await stubNativeUi(plexo, dirs.dest)
-    const page = plexo.page
-    let link = await plexo.newDownload()
+    await stubNativeUi(finchfetch, dirs.dest)
+    const page = finchfetch.page
+    let link = await finchfetch.newDownload()
     await page.getByRole('button', { name: 'Change' }).click()
     await link.fill(origin.url())
 
@@ -344,49 +344,51 @@ test.describe('UI journeys @smoke', () => {
     // Gone, with what it had downloaded.
     await expect(page.getByText('No downloads yet')).toBeVisible()
 
-    link = await plexo.newDownload()
+    link = await finchfetch.newDownload()
     await link.fill(origin.url())
-    await plexo.expectNextDownload(origin.sha256)
+    await finchfetch.expectNextDownload(origin.sha256)
     await page.getByRole('button', { name: 'Download' }).click({ timeout: 5000 })
-    await plexo.waitForStatus('completed')
+    await finchfetch.waitForStatus('completed')
   })
 
   test('a link the server rejects shows the error and keeps Download disabled', async ({
-    plexo,
+    finchfetch,
     serve
   }) => {
     const origin = await serve({ size: SIZE })
     origin.setRule(() => ({ status: 404 }))
-    const page = plexo.page
-    await (await plexo.newDownload()).fill(origin.url())
+    const page = finchfetch.page
+    await (await finchfetch.newDownload()).fill(origin.url())
     await expect(page.getByText(/couldn’t be found/)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Download' })).toBeDisabled()
   })
 
-  test('New download dialog shows free space on destination folder', async ({ plexo }) => {
-    await plexo.newDownload()
-    const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+  test('New download dialog shows free space on destination folder', async ({ finchfetch }) => {
+    await finchfetch.newDownload()
+    const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
     await expect(dialog.getByText(/\(\d+(\.\d+)?\s*(B|KB|MB|GB|TB)\s*free\)/)).toBeVisible()
   })
 
-  test('a completed download is shown again after a restart', async ({ plexo, serve }) => {
+  test('a completed download is shown again after a restart', async ({ finchfetch, serve }) => {
     const origin = await serve({ size: SIZE })
-    await plexo.start(origin.url(), origin.sha256)
-    const { fileName } = await plexo.waitForStatus('completed')
-    await plexo.relaunch()
+    await finchfetch.start(origin.url(), origin.sha256)
+    const { fileName } = await finchfetch.waitForStatus('completed')
+    await finchfetch.relaunch()
     // Listed under Finished; opened, it shows as it did when it finished.
-    await plexo.page.getByRole('button', { name: `Open ${fileName}` }).click()
-    await expect(plexo.page.getByRole('button', { name: /Show in (Finder|folder)/ })).toBeVisible()
+    await finchfetch.page.getByRole('button', { name: `Open ${fileName}` }).click()
+    await expect(
+      finchfetch.page.getByRole('button', { name: /Show in (Finder|folder)/ })
+    ).toBeVisible()
   })
 })
 
 // What a user sets is still set after they reload or restart — checked only through what they see.
 test.describe('settings @smoke', () => {
   test('every choice survives a reload and a restart, even made right before', async ({
-    plexo,
+    finchfetch,
     dirs
   }) => {
-    const page = (): Page => plexo.page
+    const page = (): Page => finchfetch.page
     const themeToggle = page().getByRole('button', { name: /^Switch to (dark|light) theme$/ })
     // After switching, the toggle offers to switch back.
     const labelAfterSwitch = (await themeToggle.getAttribute('aria-label'))!.includes('dark')
@@ -394,8 +396,8 @@ test.describe('settings @smoke', () => {
       : 'Switch to dark theme'
     await themeToggle.click()
 
-    await stubNativeUi(plexo, dirs.dest)
-    await plexo.newDownload()
+    await stubNativeUi(finchfetch, dirs.dest)
+    await finchfetch.newDownload()
     await page().getByRole('button', { name: 'Change' }).click()
     const destinationRow = (): Locator => page().getByText('Save to', { exact: true }).locator('..')
     const destination = async (): Promise<string> =>
@@ -420,7 +422,7 @@ test.describe('settings @smoke', () => {
 
     const expectAllKept = async (): Promise<void> => {
       await expect(page().getByRole('button', { name: labelAfterSwitch })).toBeVisible()
-      await plexo.newDownload()
+      await finchfetch.newDownload()
       await expect.poll(destination).toBe(chosenDestination)
       // Presentation may abbreviate home; persistence must retain the usable absolute path.
       const saved = JSON.parse(await readFile(join(dirs.userData, 'app-settings.json'), 'utf8'))
@@ -440,44 +442,47 @@ test.describe('settings @smoke', () => {
     // No waiting for saves: a user doesn't either.
     await page().reload()
     await expectAllKept()
-    await plexo.relaunch()
+    await finchfetch.relaunch()
     await expectAllKept()
   })
 
   test('a broken settings file falls back to what a fresh install shows', async ({
-    plexo,
+    finchfetch,
     dirs
   }) => {
     const settingsPath = join(dirs.userData, 'app-settings.json')
     // New download's "Save to" row, as the user sees it — compared whole, so no platform's idea
     // of the default folder is baked into the test.
     const choices = async (): Promise<string> => {
-      await plexo.newDownload()
-      const row = await plexo.page.getByText('Save to', { exact: true }).locator('..').innerText()
-      await plexo.page.keyboard.press('Escape')
+      await finchfetch.newDownload()
+      const row = await finchfetch.page
+        .getByText('Save to', { exact: true })
+        .locator('..')
+        .innerText()
+      await finchfetch.page.keyboard.press('Escape')
       // Free space shows up when it's ready; only the folder is compared.
       return row.replace(/\s*\([^)]*free\)/, '')
     }
     const fresh = await choices()
 
-    await plexo.quit()
+    await finchfetch.quit()
     await writeFile(settingsPath, '{"destinationDir": "/')
-    await plexo.launch()
+    await finchfetch.launch()
     expect(await choices()).toEqual(fresh)
 
-    await plexo.quit()
+    await finchfetch.quit()
     await writeFile(settingsPath, JSON.stringify({ destinationDir: join(dirs.dest, 'unplugged') }))
-    await plexo.launch()
+    await finchfetch.launch()
     expect(await choices()).toEqual(fresh)
   })
 })
 
 test.describe('no networks', () => {
-  test.use({ appEnv: { PLEXO_E2E_INTERFACES: '' } })
+  test.use({ appEnv: { FINCHFETCH_E2E_INTERFACES: '' } })
 
-  test('New download says why it has no network to offer @smoke', async ({ plexo }) => {
-    await plexo.newDownload()
-    const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+  test('New download says why it has no network to offer @smoke', async ({ finchfetch }) => {
+    await finchfetch.newDownload()
+    const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
     await expect(
       dialog.getByText(
         'No networks connected. Join a Wi-Fi network, plug in Ethernet, or connect your phone using USB tethering.'
@@ -487,18 +492,18 @@ test.describe('no networks', () => {
     await expect(dialog.getByRole('button', { name: 'Download', exact: true })).toBeDisabled()
   })
 
-  test('a network appearing makes the list ready for downloads @smoke', async ({ plexo }) => {
-    await expect(plexo.page.getByText('No networks connected')).toBeVisible()
+  test('a network appearing makes the list ready for downloads @smoke', async ({ finchfetch }) => {
+    await expect(finchfetch.page.getByText('No networks connected')).toBeVisible()
     // A manual scan is safe while the list stays empty. Once an interface appears, the
     // background monitor can remove this button before Playwright finishes clicking it.
-    await plexo.page.getByRole('button', { name: 'Scan again' }).click()
-    await expect(plexo.page.getByText('No networks connected')).toBeVisible()
-    await plexo.evaluateMain(
+    await finchfetch.page.getByRole('button', { name: 'Scan again' }).click()
+    await expect(finchfetch.page.getByText('No networks connected')).toBeVisible()
+    await finchfetch.evaluateMain(
       (_electron, value) => {
-        process.env['PLEXO_E2E_INTERFACES'] = value
+        process.env['FINCHFETCH_E2E_INTERFACES'] = value
       },
       interfacesEnv({ a: NETWORKS['a'] })
     )
-    await expect(plexo.page.getByText('No downloads yet')).toBeVisible()
+    await expect(finchfetch.page.getByText('No downloads yet')).toBeVisible()
   })
 })

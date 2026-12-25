@@ -11,7 +11,7 @@ export const test = base.extend<object, { i18nApp: string }>({
   i18nApp: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
-      const root = await realpath(await mkdtemp(join(tmpdir(), 'plexo-i18n-')))
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'finchfetch-i18n-')))
       try {
         for (const path of [
           'src',

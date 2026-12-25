@@ -13,7 +13,7 @@ import { TelegramFileError } from '../download/telegramTransfer'
 import type { TelegramServiceApi } from './service'
 
 /**
- * The Telegram service's double for end-to-end tests (PLEXO_E2E_TELEGRAM_FAKE=1): signs in
+ * The Telegram service's double for end-to-end tests (FINCHFETCH_E2E_TELEGRAM_FAKE=1): signs in
  * instantly, lists a page of Saved Messages media that isn't really there, and serves its
  * bytes the way a DC would — including the faults the real one inflicts (FLOOD_WAITs, stale
  * file references, per-region caps on the request size, a photo whose size only the download
@@ -40,7 +40,7 @@ interface FakeFile {
   drops?: number
 }
 
-/** Generated Saved Messages for auto-paging tests (PLEXO_E2E_TELEGRAM_ITEMS): newest first,
+/** Generated Saved Messages for auto-paging tests (FINCHFETCH_E2E_TELEGRAM_ITEMS): newest first,
  * message ids stepping down as they get older, like the real chat. Names and sizes are
  * unique per item, so the dialog's dedup hides exactly the ones a test seeds as finished. */
 function generatedMedia(count: number): FakeFile[] {
@@ -222,7 +222,10 @@ export class FakeTelegramService implements TelegramServiceApi {
   }
 
   async listMediaPage(offsetId?: number, limit?: number): Promise<TelegramMediaPage> {
-    const count = Math.min(Math.max(limit ?? 50, 1), 100)
+    if (testKnobs.telegramListDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, testKnobs.telegramListDelayMs))
+    }
+    const count = Math.min(Math.max(limit ?? 100, 1), 100)
     const older =
       offsetId === undefined ? fakeMedia() : fakeMedia().filter((file) => file.messageId < offsetId)
     const page = older.slice(0, count)

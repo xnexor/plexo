@@ -12,8 +12,8 @@ import type { ProxyConfig } from '../src/shared/types'
 import { createProxyConnection } from '../src/main/network/proxyTunnel'
 import { StreamConnection } from '../src/main/network/routes'
 
-// babak.9: the one proxy route. A mock SOCKS5 server (no auth, IPv4 targets)
-// stands in for v2rayN's local inbound; everything must reach its target
+// an earlier build: the one proxy route. A mock SOCKS5 server (no auth, IPv4 targets)
+// stands in for a local proxy; everything must reach its target
 // through it, with no network interface involved at all.
 
 async function socksProxy(): Promise<{
@@ -97,16 +97,16 @@ const socksAt = (port: number): ProxyConfig => ({
 })
 
 test.describe('the one proxy route @smoke', () => {
-  test('defaults to v2rayN’s local SOCKS5 inbound, enabled', () => {
+  test('defaults to a local SOCKS5 endpoint, disabled', () => {
     expect(DEFAULT_PROXY).toEqual({
-      enabled: true,
+      enabled: false,
       type: 'socks5',
       host: '127.0.0.1',
-      port: 10808
+      port: 1080
     })
   })
 
-  test('only torrents and direct mode need a network left on (babak.11)', () => {
+  test('only torrents and direct mode need a network left on (an earlier build)', () => {
     const on = { enabled: true }
     const off = { enabled: false }
     for (const kind of ['telegram', 'http', 'nzb'] as const) {
@@ -206,7 +206,7 @@ test.describe('the one proxy route @smoke', () => {
     try {
       await expect(
         connection.request(new URL('http://127.0.0.1:9/file'), {}, AbortSignal.timeout(5_000))
-      ).rejects.toThrow(/Proxy socks5:\/\/127\.0\.0\.1:\d+ unreachable — is v2rayN running\?/)
+      ).rejects.toThrow(/Proxy socks5:\/\/127\.0\.0\.1:\d+ unreachable — is the proxy running\?/)
     } finally {
       connection.close()
     }

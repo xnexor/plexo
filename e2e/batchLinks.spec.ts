@@ -1,24 +1,24 @@
 import { readdir } from 'node:fs/promises'
 import { BLOCK, expect, test } from './fixtures'
 
-// Plexo Babak: many links pasted at once. Duplicates and lines without a link are
+// FinchFetch: many links pasted at once. Duplicates and lines without a link are
 // counted and dropped, a dead link is reported and left in the box, and the rest
 // are queued and downloaded.
-test('pasting several links queues them all @smoke', async ({ plexo, serve, dirs }) => {
+test('pasting several links queues them all @smoke', async ({ finchfetch, serve, dirs }) => {
   const origin = await serve({ size: 8 * BLOCK })
   origin.setRule(({ path }) => (path.includes('dead') ? { status: 403 } : 'ok'))
-  await plexo.evaluateMain(({ dialog }, dest) => {
+  await finchfetch.evaluateMain(({ dialog }, dest) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dest] })) as never
   }, dirs.dest)
 
-  const link = await plexo.newDownload()
-  await plexo.page.getByRole('button', { name: 'Change' }).click()
+  const link = await finchfetch.newDownload()
+  await finchfetch.page.getByRole('button', { name: 'Change' }).click()
   const one = origin.url('/files/one.bin')
   const two = origin.url('/files/two.bin')
   const dead = origin.url('/files/dead.bin')
   await link.fill([one, two, one, 'not a link', dead].join('\n'))
 
-  const dialog = plexo.page.getByRole('dialog', { name: 'New download' })
+  const dialog = finchfetch.page.getByRole('dialog', { name: 'New download' })
   await expect(dialog.getByText(/3 links ready/)).toBeVisible()
   await expect(dialog.getByText(/1 duplicate removed/)).toBeVisible()
   await expect(dialog.getByText(/1 line without a link ignored/)).toBeVisible()
@@ -31,7 +31,7 @@ test('pasting several links queues them all @smoke', async ({ plexo, serve, dirs
   await expect
     .poll(async () => (await readdir(dirs.dest)).sort(), { timeout: 20_000 })
     .toEqual(['one.bin', 'two.bin'])
-  const downloads = await plexo.all()
+  const downloads = await finchfetch.all()
   expect(downloads).toHaveLength(2)
   expect(downloads.every((download) => download.status === 'completed')).toBe(true)
 })

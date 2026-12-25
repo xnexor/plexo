@@ -13,66 +13,67 @@ test.describe('Linux autostart desktop entries @smoke', () => {
   let dir: string
   let desktop: string
   test.beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'plexo-desktop-'))
-    desktop = join(dir, 'plexo.desktop')
+    dir = await mkdtemp(join(tmpdir(), 'finchfetch-desktop-'))
+    desktop = join(dir, 'finchfetch.desktop')
   })
   test.afterEach(() => rm(dir, { recursive: true, force: true }))
 
   test('repair preserves desktop restrictions, delay, comments and extra arguments', async () => {
     const original =
-      '# user configuration\n[Desktop Entry]\nType=Application\nName=My Plexo\n' +
-      'Exec="/old/Plexo.AppImage" --hidden --ozone-platform=wayland "two words"\n' +
+      '# user configuration\n[Desktop Entry]\nType=Application\nName=My FinchFetch\n' +
+      'Exec="/old/FinchFetch.AppImage" --hidden --ozone-platform=wayland "two words"\n' +
       'OnlyShowIn=KDE;\nX-GNOME-Autostart-Delay=15\n'
     await writeFile(desktop, original)
-    await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')
+    await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')
     expect(await readFile(desktop, 'utf8')).toBe(
-      original.replace('/old/Plexo.AppImage', '/new/Plexo.AppImage')
+      original.replace('/old/FinchFetch.AppImage', '/new/FinchFetch.AppImage')
     )
   })
 
   test('changing minimized removes only standalone startup flags', async () => {
     await writeFile(
       desktop,
-      '[Desktop Entry]\nType=Application\nExec="/apps/Plexo.AppImage" --hidden --minimized "keep --hidden text"\nOnlyShowIn=KDE;\n'
+      '[Desktop Entry]\nType=Application\nExec="/apps/FinchFetch.AppImage" --hidden --minimized "keep --hidden text"\nOnlyShowIn=KDE;\n'
     )
-    await writeLinuxDesktopEntry(desktop, '/apps/Plexo.AppImage', false)
+    await writeLinuxDesktopEntry(desktop, '/apps/FinchFetch.AppImage', false)
     const updated = await readFile(desktop, 'utf8')
-    expect(updated).toContain('Exec="/apps/Plexo.AppImage" "keep --hidden text"')
+    expect(updated).toContain('Exec="/apps/FinchFetch.AppImage" "keep --hidden text"')
     expect(updated).toContain('OnlyShowIn=KDE;')
   })
 
   test('desktop actions do not disable the main entry or supply its command', async () => {
     await writeFile(
       desktop,
-      '[Desktop Entry]\nType=Application\nExec="/apps/Plexo.AppImage"\n' +
+      '[Desktop Entry]\nType=Application\nExec="/apps/FinchFetch.AppImage"\n' +
         '[Desktop Action Hidden]\nHidden=true\nExec="/other/tool" --hidden\n'
     )
     expect(readLinuxDesktopEntry(desktop)).toMatchObject({ enabled: true, startMinimized: false })
-    await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')
+    await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')
     expect(await readFile(desktop, 'utf8')).toContain('Hidden=true\nExec="/other/tool" --hidden')
   })
 
   test('a filename containing a flag is not a minimized argument', async () => {
-    await writeLinuxDesktopEntry(desktop, '/apps/Plexo --hidden build.AppImage', false)
+    await writeLinuxDesktopEntry(desktop, '/apps/FinchFetch --hidden build.AppImage', false)
     expect(readLinuxDesktopEntry(desktop)?.startMinimized).toBe(false)
   })
 
   test('explicit enable preserves metadata while clearing desktop disablement', async () => {
     await writeFile(
       desktop,
-      '[Desktop Entry]\nType=Application\nExec="/apps/Plexo.AppImage" --custom\nHidden=true\nX-GNOME-Autostart-enabled=false\nOnlyShowIn=KDE;\n'
+      '[Desktop Entry]\nType=Application\nExec="/apps/FinchFetch.AppImage" --custom\nHidden=true\nX-GNOME-Autostart-enabled=false\nOnlyShowIn=KDE;\n'
     )
-    await writeLinuxDesktopEntry(desktop, '/apps/Plexo.AppImage', true)
+    await writeLinuxDesktopEntry(desktop, '/apps/FinchFetch.AppImage', true)
     expect(readLinuxDesktopEntry(desktop)?.enabled).toBe(true)
     expect(await readFile(desktop, 'utf8')).toContain('--custom')
     expect(await readFile(desktop, 'utf8')).toContain('OnlyShowIn=KDE;')
   })
 
   test('startup repair neither enables disabled entries nor creates absent entries', async () => {
-    expect(await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')).toBe(false)
-    const disabled = '[Desktop Entry]\nType=Application\nExec="/old/Plexo.AppImage"\nHidden=true\n'
+    expect(await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')).toBe(false)
+    const disabled =
+      '[Desktop Entry]\nType=Application\nExec="/old/FinchFetch.AppImage"\nHidden=true\n'
     await writeFile(desktop, disabled)
-    expect(await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')).toBe(false)
+    expect(await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')).toBe(false)
     expect(await readFile(desktop, 'utf8')).toBe(disabled)
   })
 
@@ -81,7 +82,7 @@ test.describe('Linux autostart desktop entries @smoke', () => {
       '',
       'garbage',
       '[Desktop Entry]\nType=Application\n',
-      '[Desktop Entry]\nType=Link\nExec=plexo\n'
+      '[Desktop Entry]\nType=Link\nExec=finchfetch\n'
     ]) {
       await writeFile(desktop, content)
       expect(readLinuxDesktopEntry(desktop)?.enabled ?? false).toBe(false)
@@ -90,27 +91,27 @@ test.describe('Linux autostart desktop entries @smoke', () => {
 
   test('an explicit enable repairs a disabled override with no Exec command', async () => {
     await writeFile(desktop, '[Desktop Entry]\nHidden=true\nOnlyShowIn=KDE;\n')
-    await writeLinuxDesktopEntry(desktop, '/apps/Plexo.AppImage', true)
+    await writeLinuxDesktopEntry(desktop, '/apps/FinchFetch.AppImage', true)
     expect(readLinuxDesktopEntry(desktop)).toMatchObject({ enabled: true, startMinimized: true })
     expect(await readFile(desktop, 'utf8')).toContain('OnlyShowIn=KDE;')
   })
 
   test('repair updates a matching TryExec guard but preserves an unrelated guard', async () => {
     const original =
-      '[Desktop Entry]\nType=Application\nExec="/old/Plexo.AppImage" --hidden\nTryExec=/old/Plexo.AppImage\n'
+      '[Desktop Entry]\nType=Application\nExec="/old/FinchFetch.AppImage" --hidden\nTryExec=/old/FinchFetch.AppImage\n'
     await writeFile(desktop, original)
-    await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')
-    expect(await readFile(desktop, 'utf8')).toContain('TryExec=/new/Plexo.AppImage')
+    await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')
+    expect(await readFile(desktop, 'utf8')).toContain('TryExec=/new/FinchFetch.AppImage')
     await writeFile(
       desktop,
-      original.replace('TryExec=/old/Plexo.AppImage', 'TryExec=/usr/bin/another-prerequisite')
+      original.replace('TryExec=/old/FinchFetch.AppImage', 'TryExec=/usr/bin/another-prerequisite')
     )
-    await refreshLinuxDesktopEntry(desktop, '/new/Plexo.AppImage')
+    await refreshLinuxDesktopEntry(desktop, '/new/FinchFetch.AppImage')
     expect(await readFile(desktop, 'utf8')).toContain('TryExec=/usr/bin/another-prerequisite')
   })
 
   test('Exec encoding survives both desktop-string and command-line decoding', () => {
-    const executable = '/apps/Plexo \\ " $ ` 100%.AppImage'
+    const executable = '/apps/FinchFetch \\ " $ ` 100%.AppImage'
     const encoded = formatLinuxExecLine(executable, false)
     // Desktop Entry spec: string unescaping precedes Exec quote unescaping and %% expansion.
     const stringValue = encoded.replace(

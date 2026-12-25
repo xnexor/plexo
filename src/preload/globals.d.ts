@@ -1,7 +1,7 @@
-import type { PlexoApi } from './index'
+import type { FinchFetchApi } from './index'
 
 declare global {
   interface Window {
-    plexo: PlexoApi
+    finchFetch: FinchFetchApi
   }
 }

@@ -71,7 +71,7 @@ export const BLOCK = 64 * 1024
  * server tells the two networks apart. Found (and checked to work) by global-setup.ts; null
  * where there's no usable one, and the multi-network tests skip.
  */
-export const LAN_ADDRESS = process.env.PLEXO_E2E_LAN || null
+export const LAN_ADDRESS = process.env.FINCHFETCH_E2E_LAN || null
 
 export const NETWORKS = LAN_ADDRESS
   ? { a: '127.0.0.1', b: LAN_ADDRESS }
@@ -107,11 +107,11 @@ interface Tracked {
 }
 
 /**
- * Drives one Plexo instance through the same `window.plexo` API the renderer uses — nothing
+ * Drives one FinchFetch instance through the same `window.finchFetch` API the renderer uses — nothing
  * below this reaches into the main process's internals, so refactoring them can't break a test
  * that still describes correct behavior.
  */
-export class PlexoApp {
+export class FinchFetchApp {
   electronApp!: ElectronApplication
   page!: Page
   /** Every downloadUpdated state, one array per app launch (a relaunch starts a new one). */
@@ -138,23 +138,23 @@ export class PlexoApp {
           args: electronArgs(this.appRoot, args),
           env: {
             ...(process.env as Record<string, string>),
-            PLEXO_USER_DATA: this.dirs.userData,
-            PLEXO_E2E_HIDE_WINDOW: '1',
-            PLEXO_E2E_BLOCK_BYTES: String(BLOCK),
-            PLEXO_E2E_RETRY_BASE_MS: '20',
-            PLEXO_E2E_STALL_MS: '1500',
+            FINCHFETCH_USER_DATA: this.dirs.userData,
+            FINCHFETCH_E2E_HIDE_WINDOW: '1',
+            FINCHFETCH_E2E_BLOCK_BYTES: String(BLOCK),
+            FINCHFETCH_E2E_RETRY_BASE_MS: '20',
+            FINCHFETCH_E2E_STALL_MS: '1500',
             // A busy server gives up after its retries alone, as any other wrong answer does,
             // unless a test waits it out on purpose.
-            PLEXO_E2E_SERVER_BUSY_MS: '1',
+            FINCHFETCH_E2E_SERVER_BUSY_MS: '1',
             // Off unless a test asks for it: a hedge is an extra request, and most tests count them.
-            PLEXO_E2E_HEDGE_MS: '600000',
+            FINCHFETCH_E2E_HEDGE_MS: '600000',
             // Fixed for the same reason, and for downloads started through the UI.
-            PLEXO_E2E_STREAMS: '2',
-            PLEXO_E2E_INTERFACES: interfacesEnv(NETWORKS),
+            FINCHFETCH_E2E_STREAMS: '2',
+            FINCHFETCH_E2E_INTERFACES: interfacesEnv(NETWORKS),
             // Torrent tests find their peers from the link itself; a run never joins the real DHT.
-            PLEXO_E2E_DHT: '0',
-            // No v2rayN in the suite: the default proxy route starts off (see testKnobs).
-            PLEXO_E2E_PROXY_DEFAULT: '0',
+            FINCHFETCH_E2E_DHT: '0',
+            // The default proxy route starts off in the suite (see testKnobs).
+            FINCHFETCH_E2E_PROXY_DEFAULT: '0',
             ...this.extraEnv
           }
         })
@@ -175,8 +175,10 @@ export class PlexoApp {
     this.page = await this.electronApp.firstWindow()
     await this.page.waitForLoadState('domcontentloaded')
     if (
-      this.extraEnv.PLEXO_E2E_MANUAL_WELCOME !== '1' &&
-      (await this.page.evaluate(() => window.plexo.initialState.v1ErrorReporting === undefined))
+      this.extraEnv.FINCHFETCH_E2E_MANUAL_WELCOME !== '1' &&
+      (await this.page.evaluate(
+        () => window.finchFetch.initialState.v1ErrorReporting === undefined
+      ))
     ) {
       await finishWelcome(this.page)
       await this.page.getByRole('dialog').waitFor({ state: 'hidden' })
@@ -187,7 +189,7 @@ export class PlexoApp {
     this.updates.push(updates)
     // Kept whole, the way the window puts them together: each download from its own last state.
     const latest = new Map<string, DownloadState>()
-    await this.page.exposeFunction('__plexoRecord', (update: DownloadUpdate) => {
+    await this.page.exposeFunction('__finchFetchRecord', (update: DownloadUpdate) => {
       updates.push(update)
       const previous = latest.get(update.state.id) ?? null
       const state = applyDownloadUpdate(previous, update)
@@ -197,8 +199,8 @@ export class PlexoApp {
       }
     })
     await this.page.evaluate(() => {
-      const w = window as unknown as { __plexoRecord: (s: unknown) => void }
-      window.plexo.onDownloadUpdated((update) => w.__plexoRecord(update))
+      const w = window as unknown as { __finchFetchRecord: (s: unknown) => void }
+      window.finchFetch.onDownloadUpdated((update) => w.__finchFetchRecord(update))
     })
     return this
   }
@@ -239,7 +241,7 @@ export class PlexoApp {
       (...args: unknown[]) =>
         this.page.evaluate(
           ([method, params]) =>
-            (window.plexo as unknown as Record<string, (...a: unknown[]) => unknown>)[method](
+            (window.finchFetch as unknown as Record<string, (...a: unknown[]) => unknown>)[method](
               ...params
             ),
           [name, args] as const
@@ -255,8 +257,8 @@ export class PlexoApp {
   private async pinStreams(connections: number | 'auto' = 2): Promise<void> {
     await this.evaluateMain(
       (_electron, value) => {
-        if (value === null) delete process.env.PLEXO_E2E_STREAMS
-        else process.env.PLEXO_E2E_STREAMS = value
+        if (value === null) delete process.env.FINCHFETCH_E2E_STREAMS
+        else process.env.FINCHFETCH_E2E_STREAMS = value
       },
       connections === 'auto' ? null : String(connections)
     )
@@ -613,7 +615,7 @@ async function openFilesUnder(pid: number, roots: string[]): Promise<string[]> {
  * The end-of-test rules: once a download has finished (either way), what's on disk must be
  * exactly right. The one that matters most: `completed` never means wrong bytes.
  */
-export async function checkFinalState(app: PlexoApp): Promise<void> {
+export async function checkFinalState(app: FinchFetchApp): Promise<void> {
   const states = await app.all()
   const latest = states.at(-1)
   const checked = states.flatMap((state) => {
@@ -638,7 +640,7 @@ export async function checkFinalState(app: PlexoApp): Promise<void> {
       expect(existsSync(state.destinationPath), 'no file left at the destination').toBe(false)
     }
 
-    const stagingPath = `${state.destinationPath}.plexo`
+    const stagingPath = `${state.destinationPath}.finchfetch`
     await expect
       .poll(() => existsSync(stagingPath), { message: 'staging file cleaned up', timeout: 5000 })
       .toBe(false)
@@ -678,7 +680,7 @@ export async function makeDirs(): Promise<{
   dirs: { userData: string; dest: string }
   dispose: () => Promise<void>
 }> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'plexo-e2e-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'finchfetch-e2e-')))
   const dirs = { userData: join(root, 'userData'), dest: join(root, 'dest') }
   await Promise.all([mkdir(dirs.userData), mkdir(dirs.dest)])
   return { dirs, dispose: () => rm(root, { recursive: true, force: true, maxRetries: 5 }) }
@@ -687,12 +689,12 @@ export async function makeDirs(): Promise<{
 interface Fixtures {
   /** An alternate build for tests that need extra fixture resources. */
   appRoot: string
-  /** Extra environment for the app, e.g. `test.use({ appEnv: { PLEXO_E2E_RETRY_BASE_MS: '2000' } })`. */
+  /** Extra environment for the app, e.g. `test.use({ appEnv: { FINCHFETCH_E2E_RETRY_BASE_MS: '2000' } })`. */
   appEnv: Record<string, string>
   dirs: { userData: string; dest: string }
   /** Starts a test server; every one started is stopped after the test. */
   serve: (options: OriginOptions) => Promise<Origin>
-  plexo: PlexoApp
+  finchfetch: FinchFetchApp
   checks: void
 }
 
@@ -722,8 +724,8 @@ export const test = base.extend<Fixtures>({
     await Promise.all(origins.map((origin) => origin.stop()))
   },
 
-  plexo: async ({ dirs, appEnv, appRoot }, use, testInfo) => {
-    const app = new PlexoApp(dirs, { ...appEnv }, appRoot)
+  finchfetch: async ({ dirs, appEnv, appRoot }, use, testInfo) => {
+    const app = new FinchFetchApp(dirs, { ...appEnv }, appRoot)
     await app.launch()
     await use(app)
     if (testInfo.status !== testInfo.expectedStatus) {
@@ -736,16 +738,16 @@ export const test = base.extend<Fixtures>({
   },
 
   checks: [
-    async ({ plexo }, use, testInfo) => {
+    async ({ finchfetch }, use, testInfo) => {
       await use()
       // A test already failing (or expected to fail) has said what it needed to.
       if (testInfo.status !== 'passed' || testInfo.expectedStatus !== 'passed') return
-      checkEvents(plexo.sessions)
+      checkEvents(finchfetch.sessions)
       // Listeners piling up on one stream or emitter: harmless today, a leak tomorrow.
-      expect(plexo.output.join(''), 'the app warned of a listener leak').not.toContain(
+      expect(finchfetch.output.join(''), 'the app warned of a listener leak').not.toContain(
         'MaxListenersExceededWarning'
       )
-      if (plexo.alive) await checkFinalState(plexo)
+      if (finchfetch.alive) await checkFinalState(finchfetch)
     },
     { auto: true }
   ]

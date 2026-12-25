@@ -38,11 +38,11 @@ test.describe('i18n setup @smoke', () => {
   })
 
   test('initializes renderer language, exposes picker in Settings, and persists valid language', async ({
-    plexo,
+    finchfetch,
     dirs
   }) => {
-    const page = plexo.page
-    expect(await page.evaluate(() => window.plexo.initialState.language)).toBe('en')
+    const page = finchfetch.page
+    expect(await page.evaluate(() => window.finchFetch.initialState.language)).toBe('en')
     expect(await page.evaluate(() => document.documentElement.lang)).toBe('en')
 
     await page.getByRole('button', { name: 'Settings' }).click()
@@ -55,15 +55,15 @@ test.describe('i18n setup @smoke', () => {
     await page.keyboard.press('Escape')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
 
-    await plexo.api.updateSettings({ language: 'zh-CN' })
+    await finchfetch.api.updateSettings({ language: 'zh-CN' })
     const settingsPath = join(dirs.userData, 'app-settings.json')
     const saved = JSON.parse(await readFile(settingsPath, 'utf8')) as { language?: string }
     expect(saved.language).toBe('zh-CN')
 
     // Invalid hand-edited language tags are dropped by sanitizeSettings on restart.
-    await plexo.quit()
+    await finchfetch.quit()
     await writeFile(settingsPath, JSON.stringify({ language: '../invalid' }))
-    await plexo.launch()
-    expect(await plexo.page.evaluate(() => window.plexo.initialState.language)).toBe('en')
+    await finchfetch.launch()
+    expect(await finchfetch.page.evaluate(() => window.finchFetch.initialState.language)).toBe('en')
   })
 })

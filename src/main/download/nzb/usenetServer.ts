@@ -30,7 +30,7 @@ function serverPath(): string {
   return join(app.getPath('userData'), 'usenet-server.json')
 }
 
-/** The passwords, when this computer has no keychain to seal them with: kept until Plexo quits. */
+/** The passwords, when this computer has no keychain to seal them with: kept until FinchFetch quits. */
 const inMemory: { main?: string; backup?: string } = {}
 
 /** As for the browser's cookies (see sealBrowser in downloadManager.ts): never written in the

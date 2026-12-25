@@ -365,7 +365,7 @@ test.describe('shared sender pool @smoke', () => {
   })
 })
 
-test.describe('babak.18 churn and unreachable state @smoke', () => {
+test.describe('an earlier build churn and unreachable state @smoke', () => {
   test('transient failures keep the sender; repeated ones retire it; success resets', async () => {
     const pool = new SenderPool<FakeSender>(() => 8, undefined, { maxTransientFailures: 3 })
     let created = 0

@@ -285,7 +285,7 @@ function GeneralPage({
     const dir = draft.defaultDestinationDir
     if (!dir) return
     let disposed = false
-    void window.plexo
+    void window.finchFetch
       .freeSpace(dir)
       .then((bytes) => {
         if (!disposed) setMissingPath(bytes === null ? dir : null)
@@ -349,7 +349,8 @@ function GeneralPage({
             variant="secondary"
             size="sm"
             onClick={async () => {
-              const chosen = await window.plexo.chooseDestinationFolder(effectiveDestinationDir)
+              const chosen =
+                await window.finchFetch.chooseDestinationFolder(effectiveDestinationDir)
               if (chosen) change({ defaultDestinationDir: chosen })
             }}
           >
@@ -373,9 +374,8 @@ function GeneralPage({
           <div className="flex flex-col gap-1">
             <h4 className={headingClass}>Proxy</h4>
             <p className={hintClass}>
-              The one route Telegram and link downloads take. With v2rayN running, TUN off and Clear
-              system proxy, only Plexo is tunneled and everything else — Iranian sites included —
-              stays direct. Off: direct connections, for use with TUN on.
+              The one optional route Telegram and link downloads take. Off: direct connections. On:
+              only FinchFetch uses this proxy; other applications are unchanged.
             </p>
           </div>
           <Switch
@@ -599,9 +599,9 @@ function GeneralPage({
       <section className={sectionClass}>
         <h4 className={headingClass}>Telegram connections per download</h4>
         <p className={hintClass}>
-          8 is the default, the original Plexo count. 12 measured faster over the proxy route and 16
-          was no faster, but more parallel connections can strain the Telegram session on a fragile
-          route. More connections may still help on a faster line, but Telegram may cap a
+          8 is the default, the original FinchFetch count. 12 measured faster over the proxy route
+          and 16 was no faster, but more parallel connections can strain the Telegram session on a
+          fragile route. More connections may still help on a faster line, but Telegram may cap a
           non-Premium account. On fragile networks, 4 is calmer and may stall less.
         </p>
         <ToggleGroup
@@ -631,7 +631,7 @@ function GeneralPage({
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <h4 className={headingClass}>Launch on startup</h4>
-            <p className={hintClass}>Automatically start Plexo when your computer turns on.</p>
+            <p className={hintClass}>Automatically start FinchFetch when your computer turns on.</p>
           </div>
           <Switch
             checked={openAtLogin}
@@ -646,7 +646,7 @@ function GeneralPage({
           <div className={openAtLogin ? 'flex flex-col gap-1' : 'flex flex-col gap-1 opacity-60'}>
             <h4 className={headingClass}>Start minimized</h4>
             <p className={hintClass}>
-              When launched at startup, open Plexo in the system tray without showing the main
+              When launched at startup, open FinchFetch in the system tray without showing the main
               window.
             </p>
           </div>
@@ -663,7 +663,7 @@ function GeneralPage({
           <div className="flex flex-col gap-1">
             <h4 className={headingClass}>Download notifications</h4>
             <p className={hintClass}>
-              Show a notification when a download finishes or fails, and when Plexo keeps
+              Show a notification when a download finishes or fails, and when FinchFetch keeps
               downloading in the tray. Off by default.
             </p>
           </div>
@@ -767,7 +767,7 @@ function NetworkPage({
     setError(null)
     try {
       if (reset === 'usage') {
-        await window.plexo.resetNetworkUsage(id)
+        await window.finchFetch.resetNetworkUsage(id)
         onUsageReset()
       } else change({ speedLimit: undefined, dataLimit: undefined })
       setReset(null)
@@ -788,7 +788,7 @@ function NetworkPage({
       <div className="flex flex-col gap-1 pb-3">
         <h3 className="font-sans text-[18px] leading-none font-semibold">{name}</h3>
         <div className="font-mono text-[12px] text-muted-foreground">
-          {formatBytes(used)} used by Plexo {dataUsageLabel(period)}
+          {formatBytes(used)} used by FinchFetch {dataUsageLabel(period)}
         </div>
       </div>
 
@@ -943,7 +943,7 @@ function UsenetPage({
     setBusy(true)
     setError(null)
     try {
-      onServerSaved(await window.plexo.saveUsenetBackup(null))
+      onServerSaved(await window.finchFetch.saveUsenetBackup(null))
       setRemoving(false)
     } catch (cause) {
       setError(describeError(cause))
@@ -1252,7 +1252,7 @@ function LimitsEditor({
   const [usenetEnabled, setUsenetEnabled] = useState<boolean | undefined>(undefined)
   const shownUsenetEnabled = usenetEnabled ?? usenet?.enabled ?? true
   useEffect(() => {
-    void window.plexo
+    void window.finchFetch
       .usenetServer()
       .then(setUsenet)
       .catch(() => setUsenet(null))
@@ -1306,7 +1306,7 @@ function LimitsEditor({
       }
     }
     try {
-      await window.plexo.updateSettings(patch)
+      await window.finchFetch.updateSettings(patch)
       if (patch.language) await changeRendererLanguage(patch.language)
       // The window never keeps the password: only that there is one.
       const { proxy: savedProxy, ...rest } = patch
@@ -1326,7 +1326,7 @@ function LimitsEditor({
       // Last, as switching off stops running NZBs: not done when the rest failed to save.
       if (usenet && usenetEnabled !== undefined && usenetEnabled !== usenet.enabled) {
         // The server as it is, every field kept. No password given: the saved one stays.
-        setUsenet(await window.plexo.saveUsenetServer({ ...usenet, enabled: usenetEnabled }))
+        setUsenet(await window.finchFetch.saveUsenetServer({ ...usenet, enabled: usenetEnabled }))
       }
       onClose()
     } catch (cause) {

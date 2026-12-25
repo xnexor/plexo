@@ -43,7 +43,7 @@ export function createAutostartService(env: Environment): AutostartService {
   const report = env.report ?? (() => {})
   const noop = async (): Promise<void> => {}
   const approvalMessage =
-    'Approve Plexo in System Settings → General → Login Items, then try again.'
+    'Approve FinchFetch in System Settings → General → Login Items, then try again.'
 
   function loginEnabled(login: LoginState): boolean {
     if (env.platform === 'win32') return login.executableWillLaunchAtLogin === true
@@ -101,7 +101,7 @@ export function createAutostartService(env: Environment): AutostartService {
         (item) =>
           item.scope === 'user' &&
           item.path.toLowerCase() === env.executable.toLowerCase() &&
-          item.name === 'com.plexo.babak'
+          item.name === 'app.finchfetch.desktop'
       )
       const previous: Electron.Settings =
         env.platform === 'win32'
@@ -134,7 +134,7 @@ export function createAutostartService(env: Environment): AutostartService {
           (env.platform === 'win32' && openAtLogin && !env.loginItems.get({ args }).openAtLogin)
         ) {
           throw new Error(
-            'Startup registration was not applied. Check Plexo in your system login or startup settings and try again.'
+            'Startup registration was not applied. Check FinchFetch in your system login or startup settings and try again.'
           )
         }
       }
