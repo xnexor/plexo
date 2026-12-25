@@ -68,7 +68,8 @@ import {
   findInHistory,
   listHistory,
   listTelegramLedger,
-  removeFromHistory
+  removeFromHistory,
+  seedTelegramLedger
 } from './history'
 import { telegramIdentityKeys } from '../../shared/telegramDedup'
 import { testKnobs } from '../testKnobs'
@@ -1395,13 +1396,21 @@ export class DownloadManager {
     }
   }
 
-  /** Refuses a Telegram download that is already here, however the dialog's list came to
-   * offer it: still downloading or paused, finished before (history, or the dedup ledger
-   * that outlives history's cap and clearing), or already sitting in the destination
-   * folder under its own name or a duplicate's ` (1)` name. The dialog's dedup is only
-   * a view over history; this is the guard that keeps a stale list, a cleared or capped
-   * history, a forward under a new message, or a file downloaded before the ledger
-   * existed from queueing a second copy and saving it as `name (1)`.
+  /** Refuses a Telegram download that was already downloaded, however the dialog's
+   * list came to offer it: still downloading or paused, or recorded in the permanent
+   * download ledger (`telegram-downloaded.json` in userData — seeded from history and
+   * the destination folder here, so a start that never opened Saved Messages still
+   * migrates them), or already sitting in the destination folder under its own name
+   * or a duplicate's ` (1)` name. A ledger record is honoured wherever its file is
+   * now: deleting the file, moving the whole folder to another disk, emptying the
+   * destination or changing the destination folder never makes it new again. The
+   * dialog's dedup is only a view; this is the guard that keeps a stale list, a
+   * cleared or capped history, a forward under a new message, or a file downloaded
+   * before the ledger existed from queueing a second copy and saving it as `name (1)`.
+   *
+   * The one way back is the user's explicit choice: `allowRedownload`, set only when
+   * they tick an already-downloaded row under Saved Messages' "Show downloaded".
+   * Even then a copy still downloading or paused is refused.
    *
    * Same name, different known size is a different file and is allowed (it saves as
    * `name (1)`); same name and same size is treated as the same file and refused, even
@@ -1437,15 +1446,21 @@ export class DownloadManager {
       }
     }
 
-    const [history, ledger] = await Promise.all([listHistory(), listTelegramLedger()])
+    if (requestPayload.allowRedownload) return
+
+    const [history, ledger] = await Promise.all([
+      listHistory(),
+      // Seed first, so history and destination records migrate into the permanent
+      // ledger even when Saved Messages was never opened. If seeding itself fails,
+      // the records already in the ledger still refuse their duplicates.
+      seedTelegramLedger(requestPayload.destinationDir).catch(() => listTelegramLedger())
+    ])
     for (const entry of [...history.filter((other) => other.kind === 'telegram'), ...ledger]) {
       if (!telegramIdentityKeys(entry).some((key) => keySet.has(key))) continue
-      // Honoured only while its file is still there: a finished file the user deleted
-      // may deliberately be downloaded again.
-      const present = await stat(entry.destinationPath).catch(() => null)
-      if (present?.isFile() && present.size > 0) {
-        throw already(`is already finished at ${entry.destinationPath}`)
-      }
+      throw already(
+        'was already downloaded and is recorded in the download ledger; ' +
+          'use "Show downloaded" in Saved Messages to download it again'
+      )
     }
 
     const names = new Set([info.fileName, requestPayload.suggestedFileName])

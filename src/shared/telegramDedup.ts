@@ -55,11 +55,12 @@ function itemIdentity(item: TelegramMediaItem): TelegramIdentity {
  * id, by message, or by the same file name and size forwarded again — and repeat copies
  * within the list itself are hidden. This one predicate both renders the list and tells
  * auto-paging when it has reached undownloaded media. It is only the dialog's view: the
- * download manager refuses duplicates again at start, against history, its dedup ledger
- * and the destination folder, so a stale list can never queue a second copy. The list is
- * fed the ledger too — seeded from history and the destination folder before it loads —
- * so a file downloaded before the ledger existed, or fallen out of the capped history,
- * is not offered as new in the first place. */
+ * download manager refuses duplicates again at start, against history, its permanent
+ * download ledger and the destination folder, so a stale list can never queue a second
+ * copy. The list is fed the ledger too — seeded from history and the destination
+ * folder before it loads, and never pruned when a file or its whole folder moves
+ * away — so a file downloaded before the ledger existed, fallen out of the capped
+ * history, or deleted since is not offered as new in the first place. */
 export function newTelegramMediaItems(
   items: TelegramMediaItem[],
   entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
@@ -81,4 +82,28 @@ export function newTelegramMediaItems(
     for (const key of keys) seen.add(key)
     return true
   })
+}
+
+/** The items already downloaded (or unfinished in the destination), by the same
+ * identities `newTelegramMediaItems` hides. Saved Messages shows these only under
+ * its explicit "Show downloaded" choice, where ticking one is the user's deliberate
+ * re-download. Repeat copies within the list itself are not counted here. */
+export function downloadedTelegramMediaItems(
+  items: TelegramMediaItem[],
+  entries: readonly (FinishedDownload | DownloadState | TelegramDownloadedEntry)[]
+): TelegramMediaItem[] {
+  const taken = new Set<string>()
+  const unfinishedNames = new Set<string>()
+  for (const entry of entries) {
+    if (entry.kind !== 'telegram') continue
+    for (const key of telegramIdentityKeys(entry)) taken.add(key)
+    if ('unfinished' in entry && entry.unfinished) {
+      unfinishedNames.add(canonicalName(entry.fileName))
+    }
+  }
+  return items.filter(
+    (item) =>
+      unfinishedNames.has(canonicalName(item.fileName)) ||
+      telegramIdentityKeys(itemIdentity(item)).some((key) => taken.has(key))
+  )
 }

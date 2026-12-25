@@ -82,16 +82,15 @@ test.describe('Saved list dedup seeding from history and destination', () => {
     await expect(list).not.toContainText('saved-52.mp4')
     await expect(list).not.toContainText('saved-53.mp4')
 
-    // Opening the list seeded the ledger: destination batch, the (1) copy, the
-    // staging file and the history entry, each once.
+    // Opening the list seeded the permanent ledger: destination batch, the (1)
+    // copy and the history entry, each once. The .plexo staging file hides its
+    // name in the list but is not a download, so it is not written into the ledger.
     const ledgerText = await readFile(ledgerPath, 'utf-8')
     const ledger = JSON.parse(ledgerText) as Array<Record<string, unknown>>
-    expect(ledger).toHaveLength(54)
+    expect(ledger).toHaveLength(53)
     expect(ledger.some((entry) => entry.fileName === 'saved-0.mp4')).toBe(true)
     expect(ledger.some((entry) => entry.fileName === 'saved-51 (1).mp4')).toBe(true)
-    expect(
-      ledger.some((entry) => entry.fileName === 'saved-52.mp4' && entry.unfinished === true)
-    ).toBe(true)
+    expect(ledger.some((entry) => entry.fileName === 'saved-52.mp4')).toBe(false)
     expect(
       ledger.some(
         (entry) =>
